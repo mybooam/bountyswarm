@@ -9,8 +9,16 @@
 //! - `validators`: validator murni (`src/ui/panelThemes.ts`,
 //!   `src/ui/accentColors.ts`, `src/ui/fontSize.ts`,
 //!   `src/ui/highContrast.ts`, `src/i18n/strings.ts`).
+//! - `llm`: provider LLM + router + generateText (`src/llm/`).
+//! - `agents`: tim 4-agen + crew (`src/agents/`).
+//! - `validate`: `isAllowedTarget` (`src/security/validate.ts`).
 
+pub mod agents;
 pub mod audit;
 pub mod keyvault;
+pub mod llm;
 pub mod settings;
+#[cfg(test)]
+pub mod test_support;
+pub mod validate;
 pub mod validators;

@@ -1082,6 +1082,80 @@ cargo test -p bountyswarm-core   # dari src-tauri/; cargo harus di PATH
 npm run verify:tauri-t3          # command + bridge + paritas + git
 ```
 
+## Migrasi Tauri — T4 (LLM Providers + Crew)
+
+**Status: provider LLM + Planner/Analyst/Reporter selesai di
+`bountyswarm-core` — teruji via stub HTTP lokal, BUKAN API sungguhan.
+Executor TIDAK di-port di T4 (T5: tool runners).** Electron tetap
+tidak berubah dan tetap menjadi aplikasi yang berjalan.
+
+Yang ditambahkan:
+- `src-tauri/crates/core/src/llm/` — `mod.rs` (ProviderId,
+  `LlmError` dengan pesan sama persis dengan TS, trait `LlmProvider`
+  + `LlmGenerate`, `route_generate`, `generate_text`),
+  `http.rs` (`post_json` cloud: timeout 90 dtk, 429 → rate limit,
+  401/403 → key ditolak, detail dipotong 200 karakter),
+  `ollama.rs` (base `127.0.0.1:11434`, model default `llama3.1:8b`,
+  POST `/api/generate` stream:false, timeout 180 dtk,
+  `check_ollama_status` via GET `/api/tags` timeout 5 dtk),
+  `gemini.rs` (`gemini-2.5-flash`, header `x-goog-api-key` — bukan
+  query string), `deepseek.rs` (`deepseek-chat`, Bearer),
+  `claude.rs` (`claude-sonnet-4-5`, `x-api-key` +
+  `anthropic-version: 2023-06-01`), `agent_models.rs`
+  (`priority_for`: lewati entri bukan-LLM, Ollama selalu terakhir).
+  HTTP client: **ureq 3.6.0** (sinkron, TLS rustls pure-Rust —
+  `Cargo.lock` terverifikasi tanpa openssl/native-tls). Tanpa key →
+  `NotConfigured` (router lanjut ke cadangan); model eksplisit hanya
+  untuk Ollama.
+- `src-tauri/crates/core/src/agents/` — `mod.rs` (tipe Plan/PlanStep,
+  Finding 6 field wajib, Severity/Confidence, ToolResultInput +
+  OpenPort/NucleiFinding/SqlmapFinding sebagai data serde saja),
+  `team.rs` (TEAM 4 agen disalin VERBATIM + `plan_from_command`
+  deterministik), `crew.rs` (prompt builder + parser + fallback
+  lokal Planner/Analyst/Reporter: `parse_plan_json` memaksa
+  `requiresApproval: true` untuk tool, maks 8 step; PORT_RULES
+  9 port verbatim; `analyze_locally`; `build_report_locally`
+  struktur Markdown persis termasuk quirk top severity =
+  pertama setelah sort leksikografis).
+- `src/validate.rs` — `is_allowed_target` (port verbatim,
+  termasuk quirk `172.16.` hanya prefix itu).
+- `src/test_support.rs` — stub HTTP lokal (TcpListener
+  127.0.0.1:0, satu request, menangkap method/path/header/body)
+  untuk test provider tanpa jaringan eksternal.
+- `scripts/verify-tauri-t4.mjs` — pemeriksaan: model default +
+  endpoint + header auth, timeout 90/180/5, router + attempts,
+  TEAM verbatim, PORT_RULES 9 port, requiresApproval dipaksa,
+  tidak ada kunci hardcode di kode produksi, cargo test ≥ 107,
+  tidak ada command Tauri baru, git hanya file T4.
+  Skrip `verify-tauri-t1`/`t2`/`t3` diperbarui: allowlist git kini
+  mencakup `scripts/verify-tauri-t4.mjs`.
+- `package.json`: skrip baru `verify:tauri-t4`.
+
+**Batasan jujur:**
+- Provider HANYA teruji via stub HTTP lokal — belum ada satu pun
+  panggilan ke API cloud/Ollama sungguhan dari Rust. Bukti pertama
+  butuh run Tauri + Ollama di mesin Bos.
+- Executor (`runExecutorStep`) + argumen default tool +
+  runner tool sungguhan ditunda ke T5. `#[tauri::command]` baru
+  tidak ada di T4 (command tetap 5 dari T3).
+- Dua detail kecil yang berbeda dari TS (didokumentasikan di kode):
+  temperature memakai f64 (f32 membulatkan 0.2); pemotongan string
+  dihitung per karakter Unicode (TS per UTF-16 code unit — sama
+  untuk teks ASCII biasa).
+
+Gates T4 (sandbox, 2026-12-06):
+- `cargo test -p bountyswarm-core` — **138 test Rust lulus, 0 gagal**
+  (47 lama + 91 baru T4).
+- `npm run verify:tauri-t4` — LULUS semua pemeriksaan.
+- Regresi: `npm test` 345/345, `npm run verify:tauri-t1` 32/32,
+  `verify:tauri-t2` 46/46, `verify:tauri-t3` 37/37,
+  `npm run build` (Electron) lulus; 0 warning Rust.
+
+```bash
+cargo test -p bountyswarm-core   # dari src-tauri/; cargo harus di PATH
+npm run verify:tauri-t4          # provider + crew + paritas + git
+```
+
 ## Keamanan (tidak boleh dilonggarkan)
 
 - `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`
@@ -1141,4 +1215,4 @@ yang benar, bukan bug. Jalankan `gnome-keyring-daemon --start` dulu.
 28. **Fase 28:** Mode kontras tinggi ✅ — tri-state (Otomatis/Nyala/Mati, mengikuti OS — lihat Fase 30), WCAG AA ≥ 4.5:1 di varian terang+gelap, ikut file tema (lihat § Fase 28)
 29. **Fase 29:** Ukuran font ✅ — 4 preset (14/16/18/20), seluruh huruf ikut skala via rem, ikut settings + backup + file tema (lihat § Fase 29)
 30. **Fase 30:** Deteksi prefers-contrast OS ✅ — kontras tinggi tri-state (Otomatis/Nyala/Mati), mengikuti pengaturan kontras OS secara live, status efektif tampil di Pengaturan (lihat § Fase 30)
-31. **Migrasi Tauri — T1 scaffold ✅ + T2 KeyVault/audit/settings ✅ + T3 wiring IPC settings/KeyVault ✅** — `src-tauri/` + CLI 2.13.0 + `tauri_smoke`; crate `bountyswarm-core` (47 test Rust lulus) dengan KeyVault via keyring, audit 52 event, settings toleran; 5 command Rust + bridge frontend `src/tauri/bridge.ts` (Electron↔Tauri); Electron tetap yang jalan; `cargo check` app crate belum berjalan di sandbox (system deps tidak bisa diinstal via apt) — lihat § Migrasi Tauri — T1/T2/T3. **T4 (LLM providers + crew) belum dimulai.**
+31. **Migrasi Tauri — T1 scaffold ✅ + T2 KeyVault/audit/settings ✅ + T3 wiring IPC settings/KeyVault ✅ + T4 LLM providers + crew ✅** — `src-tauri/` + CLI 2.13.0 + `tauri_smoke`; crate `bountyswarm-core` (138 test Rust lulus) dengan KeyVault via keyring, audit 52 event, settings toleran, 5 command Rust + bridge frontend `src/tauri/bridge.ts` (Electron↔Tauri), provider LLM (ureq rustls, tanpa OpenSSL) + Planner/Analyst/Reporter; Executor ditunda ke T5; Electron tetap yang jalan; `cargo check` app crate belum berjalan di sandbox (system deps tidak bisa diinstal via apt) — lihat § Migrasi Tauri — T1/T2/T3/T4. **T5 (tool runners + Executor) belum dimulai.**
