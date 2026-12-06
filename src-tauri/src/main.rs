@@ -56,7 +56,7 @@ fn main() {
                 let _ = handle.notification().on_action(move |_| {
                     if let Some(window) = handle.get_webview_window("main") {
                         let _ = window.unminimize();
-                        let _ = window.focus();
+                        let _ = window.set_focus();
                     }
                 });
             }

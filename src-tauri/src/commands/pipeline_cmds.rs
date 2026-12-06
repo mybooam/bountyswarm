@@ -14,7 +14,8 @@
 use std::sync::Arc;
 
 use bountyswarm_core::agents::crew::run_planner_task;
-use bountyswarm_core::agents::{AgentId, Plan, PlanSource, PlanStep};
+use bountyswarm_core::agents::team::AgentId;
+use bountyswarm_core::agents::{Plan, PlanSource, PlanStep};
 use bountyswarm_core::audit::{audit, AuditEvent};
 use bountyswarm_core::llm::ollama::{check_ollama_status, OllamaStatus};
 use bountyswarm_core::pipeline::{

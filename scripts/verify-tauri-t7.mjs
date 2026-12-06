@@ -404,7 +404,7 @@ const allowedPaths = [
   'tests/tauri-bridge.test.ts', 'scripts/verify-tauri-t1.mjs', 'scripts/verify-tauri-t2.mjs',
   'scripts/verify-tauri-t3.mjs', 'scripts/verify-tauri-t4.mjs', 'scripts/verify-tauri-t5.mjs',
   'scripts/verify-tauri-t6.mjs', 'scripts/verify-tauri-t7.mjs', 'scripts/verify-tauri-t8.mjs',
-  'README.md', 'package.json',
+  'scripts/verify-tauri-t9fix.mjs', 'README.md', 'package.json',
 ];
 let porcelain = '';
 try {

@@ -19,8 +19,8 @@
 
 use std::sync::Arc;
 
+use bountyswarm_core::agents::Finding;
 use bountyswarm_core::audit::{audit, AuditEvent};
-use bountyswarm_core::pipeline::SlimFinding;
 use serde_json::json;
 use tauri::AppHandle;
 use tauri_plugin_notification::NotificationExt;
@@ -30,7 +30,7 @@ use super::{lock_or_recover, AppState};
 
 /// Severity tertinggi di antara temuan — urutan sama seperti
 /// Electron (`['critical', 'high', 'medium', 'low', 'info']`).
-fn top_severity(findings: &[SlimFinding]) -> Option<&'static str> {
+fn top_severity(findings: &[Finding]) -> Option<&'static str> {
     const ORDER: [&str; 5] = ["critical", "high", "medium", "low", "info"];
     findings
         .iter()
@@ -50,7 +50,7 @@ pub fn notify_scan_completed(
     app: &AppHandle,
     state: &Arc<AppState>,
     target: &str,
-    findings: &[SlimFinding],
+    findings: &[Finding],
     scheduled: bool,
     schedule_name: Option<&str>,
 ) {

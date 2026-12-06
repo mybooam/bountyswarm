@@ -445,9 +445,13 @@ pub fn start_mcp_server(opts: McpServerOptions) -> Result<McpServerHandle, std::
     let server = Server::http("127.0.0.1:0")
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
     let addr = server.server_addr();
-    let port = match addr {
-        tiny_http::ListenAddr::IP(socket) => socket.port(),
-        _ => {
+    // `to_ip()` menangani kedua varian `ListenAddr` (IP di semua
+    // platform, Unix hanya di cfg(unix)) — match langsung pada
+    // varian `IP` + arm `_` memicu warning unreachable di Windows,
+    // karena di sana varian Unix tidak ada.
+    let port = match addr.to_ip() {
+        Some(socket) => socket.port(),
+        None => {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::Other,
                 "alamat listen bukan IP",

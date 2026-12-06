@@ -107,9 +107,9 @@ check('A main: .plugin() dialog + notification + updater (Builder) + opener',
   && mainRs.includes('.plugin(tauri_plugin_notification::init())')
   && mainRs.includes('.plugin(tauri_plugin_updater::Builder::new().build())')
   && mainRs.includes('.plugin(tauri_plugin_opener::init())'));
-check('A main: klik notifikasi → fokus jendela (on_action + unminimize + focus)',
+check('A main: klik notifikasi → fokus jendela (on_action + unminimize + set_focus)',
   mainRs.includes('.on_action(') && mainRs.includes('get_webview_window("main")')
-  && mainRs.includes('unminimize()') && mainRs.includes('.focus()'));
+  && mainRs.includes('unminimize()') && mainRs.includes('.set_focus()'));
 check('A main: update_state.current_version diisi dari package_info di setup',
   mainRs.includes('package_info().version') && mainRs.includes('update_state'));
 
@@ -398,7 +398,7 @@ const allowedPaths = [
   'scripts/verify-tauri-t1.mjs', 'scripts/verify-tauri-t2.mjs',
   'scripts/verify-tauri-t3.mjs', 'scripts/verify-tauri-t4.mjs',
   'scripts/verify-tauri-t5.mjs', 'scripts/verify-tauri-t6.mjs',
-  'scripts/verify-tauri-t7.mjs', 'scripts/verify-tauri-t8.mjs',
+  'scripts/verify-tauri-t7.mjs', 'scripts/verify-tauri-t8.mjs', 'scripts/verify-tauri-t9fix.mjs',
   'README.md', 'package.json',
 ];
 let porcelain = '';

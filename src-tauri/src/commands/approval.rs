@@ -17,7 +17,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bountyswarm_core::agents::executor::{ApprovalOutcome, ToolArgs};
-use bountyswarm_core::agents::{AgentId, PlanStep};
+use bountyswarm_core::agents::team::AgentId;
+use bountyswarm_core::agents::PlanStep;
 use bountyswarm_core::audit::{audit, AuditEvent};
 use bountyswarm_core::keyvault::KeyVault;
 use bountyswarm_core::llm::agent_models::priority_for;

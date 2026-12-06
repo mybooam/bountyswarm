@@ -95,9 +95,14 @@ pub fn get_update_state(state: State<'_, Arc<AppState>>) -> UpdateState {
 
 /// Periksa pembaruan — selalu mengembalikan state (gagal cek →
 /// status 'error', seperti Electron yang menelan throw dari
-/// `checkForUpdates` dan mengembalikan state).
+/// `checkForUpdates` dan mengembalikan state). Async command Tauri
+/// yang input-nya mengandung referensi (`State`) WAJIB mengembalikan
+/// `Result` (E0277) — jadi dibungkus `Ok(...)` di semua jalur.
 #[tauri::command]
-pub async fn check_for_updates(state: State<'_, Arc<AppState>>, app: AppHandle) -> UpdateState {
+pub async fn check_for_updates(
+    state: State<'_, Arc<AppState>>,
+    app: AppHandle,
+) -> Result<UpdateState, CommandError> {
     let state = state.inner().clone();
     let current_version = app.package_info().version.to_string();
     set_update_state(&state, &app, |s| {
@@ -114,11 +119,11 @@ pub async fn check_for_updates(state: State<'_, Arc<AppState>>, app: AppHandle) 
                 AuditEvent::UpdateCheckFailed,
                 &json!({ "error": msg }),
             );
-            return set_update_state(&state, &app, |s| {
+            return Ok(set_update_state(&state, &app, |s| {
                 s.status = "error".to_string();
                 s.error = Some(msg);
                 s.last_checked_at = Some(now_millis());
-            });
+            }));
         }
     };
     match updater.check().await {
@@ -130,17 +135,17 @@ pub async fn check_for_updates(state: State<'_, Arc<AppState>>, app: AppHandle) 
                 AuditEvent::UpdateAvailable,
                 &json!({ "version": version }),
             );
-            set_update_state(&state, &app, |s| {
+            Ok(set_update_state(&state, &app, |s| {
                 s.status = "available".to_string();
                 s.available_version = Some(version);
                 s.last_checked_at = Some(now_millis());
-            })
+            }))
         }
-        Ok(None) => set_update_state(&state, &app, |s| {
+        Ok(None) => Ok(set_update_state(&state, &app, |s| {
             s.status = "up-to-date".to_string();
             s.available_version = None;
             s.last_checked_at = Some(now_millis());
-        }),
+        })),
         Err(e) => {
             let msg = e.to_string();
             audit(
@@ -148,11 +153,11 @@ pub async fn check_for_updates(state: State<'_, Arc<AppState>>, app: AppHandle) 
                 AuditEvent::UpdateCheckFailed,
                 &json!({ "error": msg }),
             );
-            set_update_state(&state, &app, |s| {
+            Ok(set_update_state(&state, &app, |s| {
                 s.status = "error".to_string();
                 s.error = Some(msg);
                 s.last_checked_at = Some(now_millis());
-            })
+            }))
         }
     }
 }
