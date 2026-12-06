@@ -6,6 +6,9 @@
  * - Hasil build Linux ada di release/: BountySwarm-0.1.0.AppImage (+ .deb)
  *   — dihasilkan oleh `npm run dist`; skrip ini TIDAK membangun sendiri.
  * - Ikon PNG 512x512.
+ * - Di Windows (win32) yang diperiksa adalah installer NSIS (.exe) dari
+ *   `npm run dist:win`, bukan AppImage/.deb Linux — folder release/ tidak
+ *   masuk git, jadi clone Windows tidak punya artefak Linux.
  *
  * Catatan jujur: target Windows (NSIS) dan macOS (DMG) hanya bisa
  * dibangun di OS masing-masing — konfigurasi ada, build-nya tidak
@@ -13,6 +16,8 @@
  */
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { platform } from 'node:os';
+import { fileURLToPath } from 'node:url';
 
 let failures = 0;
 function check(name, ok, detail = '') {
@@ -37,13 +42,22 @@ check('ikon: PNG 512x512', icon.readUInt32BE(16) === 512 && icon.readUInt32BE(20
 
 const releaseDir = new URL('../release/', import.meta.url);
 const files = existsSync(releaseDir) ? readdirSync(releaseDir) : [];
-const appImage = files.find((f) => f.endsWith('.AppImage'));
-const deb = files.find((f) => f.endsWith('.deb'));
-check('hasil build: AppImage ada di release/', !!appImage, appImage ?? 'tidak ada');
-check('hasil build: .deb ada di release/', !!deb, deb ?? 'tidak ada');
-if (appImage) {
-  const size = statSync(join(releaseDir.pathname, appImage)).size;
-  check('hasil build: AppImage tidak kosong (>50 MB, berisi Electron)', size > 50 * 1024 * 1024, `${(size / 1024 / 1024).toFixed(1)} MB`);
+if (platform() === 'win32') {
+  const exe = files.find((f) => f.endsWith('.exe'));
+  check('hasil build: installer NSIS (.exe) ada di release/', !!exe, exe ?? 'tidak ada — jalankan `npm run dist:win` dulu');
+  if (exe) {
+    const size = statSync(join(fileURLToPath(releaseDir), exe)).size;
+    check('hasil build: installer tidak kosong (>50 MB, berisi Electron)', size > 50 * 1024 * 1024, `${(size / 1024 / 1024).toFixed(1)} MB`);
+  }
+} else {
+  const appImage = files.find((f) => f.endsWith('.AppImage'));
+  const deb = files.find((f) => f.endsWith('.deb'));
+  check('hasil build: AppImage ada di release/', !!appImage, appImage ?? 'tidak ada');
+  check('hasil build: .deb ada di release/', !!deb, deb ?? 'tidak ada');
+  if (appImage) {
+    const size = statSync(join(releaseDir.pathname, appImage)).size;
+    check('hasil build: AppImage tidak kosong (>50 MB, berisi Electron)', size > 50 * 1024 * 1024, `${(size / 1024 / 1024).toFixed(1)} MB`);
+  }
 }
 
 if (failures > 0) {
