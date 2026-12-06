@@ -449,6 +449,15 @@ npm run dist:mac  # macOS: DMG — jalankan di macOS
   `FONT_SIZE_PX`, `bountyswarm-theme`, `panelThemes`) dan AppImage
   lolos smoke test (app.start baru di audit log, 3 tool MCP
   terverifikasi).
+- **Repo & rilis pertama 2026-12-06 ~14:07 WIB:** repo
+  [mybooam/bountyswarm](https://github.com/mybooam/bountyswarm)
+  (publik) berisi commit awal `c35d533` (152 file); rilis
+  [v0.1.0](https://github.com/mybooam/bountyswarm/releases/tag/v0.1.0)
+  membawa ketiga aset (AppImage + .deb + `latest-linux.yml`) —
+  `latest-linux.yml` terverifikasi identik dengan file lokal, jadi
+  auto-update (electron-updater) kini hidup. Rilis dibuat via API;
+  aset diunggah lewat browser karena upload GitHub (`uploads.github.com`)
+  berada di luar jangkauan token API.
 
 ## Fase 18 — Cadangan & Pulihkan Data
 
@@ -846,6 +855,66 @@ npm run build
 npm run verify:phase30  # matriks resolve + migrasi + deteksi OS + UI
 ```
 
+## Migrasi Tauri — T1 (Scaffold)
+
+**Status: scaffold saja — Electron tetap menjadi aplikasi yang berjalan.**
+Tidak ada file di `electron/` atau `src/` yang diubah di fase ini; Tauri
+ditambahkan di samping Electron dan baru berisi satu command smoke.
+
+Yang ditambahkan:
+- `src-tauri/` — `Cargo.toml` (package `bountyswarm-tauri`, edition 2021,
+  `tauri = "2"` + `tauri-build = "2"`), `build.rs`
+  (`tauri_build::build()`), `src/main.rs` (satu `#[tauri::command]
+  tauri_smoke` → `"ok"`, `Builder` + `invoke_handler`),
+  `tauri.conf.json` (identifier `id.mybooam.bountyswarm`,
+  `frontendDist: ../dist-renderer`, `devUrl: http://localhost:5173`,
+  jendela 1200x800 min 800x600, category Utility), `icons/` dari
+  `build/icon.png` (32, 128, 128@2x, icon.ico).
+- Versi ter-resolve (Cargo.lock, 2026-12-06): **tauri 2.13.0**,
+  tauri-build 2.8.0, tauri-runtime 2.13.0. `@tauri-apps/cli` 2.13.0
+  sebagai devDependency; skrip `npm run tauri:dev` /
+  `npm run tauri:build` (catatan: `cargo` harus ada di PATH; di sandbox
+  ada di `~/.cargo/bin`, di luar PATH default).
+- `scripts/verify-tauri-t1.mjs` — 32 pemeriksaan struktur + konfigurasi
+  + "Electron tidak berubah" (`npm run verify:tauri-t1`).
+
+Gates T1 (sandbox, 2026-12-06):
+- `npm run verify:tauri-t1` — LULUS 32/32.
+- `cargo metadata` — berhasil me-resolve dependency graph (406 paket).
+- Regresi Electron: `npm test` 331/331, `npm run build` lulus,
+  `npm run verify:phase17` lulus.
+
+**Batasan jujur — `cargo check` Tauri TIDAK berjalan di sandbox:**
+build gagal di `gdk-sys` ("The system library `gdk-3.0` ... was not
+found", exit 101) karena system deps Linux Tauri belum terpasang, dan
+apt tidak bisa memasangnya di sandbox: `apt-get update` menggantung
+>7 menit tanpa output (dimatikan), lalu `apt-get install` gagal dengan
+"libzstd-dev : Depends: libzstd1 (= 1.5.5+dfsg2-2build1.1) but
+1.5.5+dfsg2-2build1.1+hatch2 is to be installed / E: Unable to correct
+problems, you have held broken packages" (exit 100) — library sistem
+sandbox memakai build `+hatch2` yang tidak cocok dengan pin archive.
+Jadi **belum terbukti Tauri bisa di-build/di-jalankan penuh**; itu
+pekerjaan fase berikutnya di mesin yang punya system deps (atau setelah
+apt sandbox diperbaiki). Catatan: `curl` ke crates.io dijawab 403 oleh
+proxy, tapi `cargo` sendiri bisa mencapai registry (metadata + unduhan
+crate berhasil).
+
+Prasyarat build:
+- Linux: `libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev
+  librsvg2-dev patchelf` (Tauri 2.x).
+- Windows (langkah user-side, belum diverifikasi): instal Rust via
+  rustup + **MSVC Build Tools ("Desktop development with C++")** +
+  WebView2 (umumnya sudah ada di Windows 10/11), pastikan `cargo`
+  ada di PATH, lalu `npm run tauri:dev` / `npm run tauri:build`.
+
+Kekurangan yang dicatat: `icons/icon.icns` (macOS) belum dibuat —
+hanya dibutuhkan untuk DMG macOS; `src-tauri/target/` belum masuk
+`.gitignore` (tambahkan saat commit).
+
+```bash
+npm run verify:tauri-t1  # struktur + konfigurasi + Electron tak berubah
+```
+
 ## Keamanan (tidak boleh dilonggarkan)
 
 - `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`
@@ -905,4 +974,4 @@ yang benar, bukan bug. Jalankan `gnome-keyring-daemon --start` dulu.
 28. **Fase 28:** Mode kontras tinggi ✅ — tri-state (Otomatis/Nyala/Mati, mengikuti OS — lihat Fase 30), WCAG AA ≥ 4.5:1 di varian terang+gelap, ikut file tema (lihat § Fase 28)
 29. **Fase 29:** Ukuran font ✅ — 4 preset (14/16/18/20), seluruh huruf ikut skala via rem, ikut settings + backup + file tema (lihat § Fase 29)
 30. **Fase 30:** Deteksi prefers-contrast OS ✅ — kontras tinggi tri-state (Otomatis/Nyala/Mati), mengikuti pengaturan kontras OS secara live, status efektif tampil di Pengaturan (lihat § Fase 30)
-31. **Berikutnya (belum disepakati):** —
+31. **Migrasi Tauri — T1 scaffold ✅** — `src-tauri/` + CLI 2.13.0 + `tauri_smoke`; Electron tetap yang jalan; `cargo check` belum berjalan di sandbox (system deps tidak bisa diinstal via apt) — lihat § Migrasi Tauri — T1. **T2+ (KeyVault, LLM, tools, MCP, IPC) belum dimulai.**

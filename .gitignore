@@ -9,3 +9,6 @@ logs/
 # by design — never commit encrypted key material either.
 release/
 .build-tmp/
+
+# Tauri build output (Rust target dir, can exceed 200 MB)
+src-tauri/target/
