@@ -50,8 +50,8 @@ const keyvaultRs = exists('src-tauri/src/commands/keyvault.rs') ? read('src-taur
 const mainRs = exists('src-tauri/src/main.rs') ? read('src-tauri/src/main.rs') : '';
 
 // --- 2. Command terdaftar di main.rs + AppState di-setup ---
-check('main.rs: setup menginisialisasi AppState',
-  mainRs.includes('.setup(') && mainRs.includes('app.manage(AppState::new') && mainRs.includes('app_data_dir'));
+check('main.rs: setup menginisialisasi AppState (T7: AppState::new dibungkus Arc, manage memakai state.clone())',
+  mainRs.includes('.setup(') && mainRs.includes('AppState::new(') && mainRs.includes('app.manage(') && mainRs.includes('app_data_dir'));
 const handler = mainRs.match(/generate_handler!\s*\[([\s\S]*?)\]/);
 const registered = handler ? handler[1] : '';
 for (const cmd of ['get_settings', 'save_settings', 'save_api_key', 'delete_api_key', 'get_api_key_status']) {
@@ -90,8 +90,8 @@ const bridge = exists('src/tauri/bridge.ts') ? read('src/tauri/bridge.ts') : '';
 const invoked = [...bridge.matchAll(/invoke(?:Command)?<[^>]+>\('([a-z_]+)'/g)].map((m) => m[1]);
 const rustCmds = expectedFns.map(([, fn]) => fn);
 const invokeSet = new Set(invoked);
-check('bridge: 5 invoke ke command Rust yang benar',
-  rustCmds.every((c) => invokeSet.has(c)) && invoked.length === 5, `invoke: ${[...invokeSet].join(', ')}`);
+check('bridge: 5 invoke T3 tetap ada (T7 menambah 14 invoke pipeline/stores — bukan persamaan lagi)',
+  rustCmds.every((c) => invokeSet.has(c)), `invoke: ${[...invokeSet].join(', ')}`);
 check('bridge: argumen save_api_key = { provider, api_key } (snake_case seperti Rust)',
   bridge.includes("invokeCommand<{ ok: boolean }>('save_api_key', { provider, api_key: apiKey })") && keyvaultRs.includes('api_key: serde_json::Value'));
 check('bridge: argumen save_settings = { input } (seperti Rust)',
@@ -130,7 +130,7 @@ const itCount = (bridgeTest.match(/^\s*it\(/gm) || []).length;
 check('test: tests/tauri-bridge.test.ts punya ≥ 8 test', itCount >= 8, `${itCount} test`);
 
 // --- 9. App.tsx tidak disentuh + git hanya file T3 ---
-const allowedPrefixes = ['src-tauri/', 'src/tauri/', 'package.json', 'package-lock.json', 'scripts/verify-tauri-t1.mjs', 'scripts/verify-tauri-t2.mjs', 'scripts/verify-tauri-t3.mjs', 'scripts/verify-tauri-t4.mjs', 'scripts/verify-tauri-t5.mjs', 'scripts/verify-tauri-t6.mjs', 'tests/tauri-bridge.test.ts', 'tsconfig.json', 'README.md'];
+const allowedPrefixes = ['src-tauri/', 'src/tauri/', 'package.json', 'package-lock.json', 'scripts/verify-tauri-t1.mjs', 'scripts/verify-tauri-t2.mjs', 'scripts/verify-tauri-t3.mjs', 'scripts/verify-tauri-t4.mjs', 'scripts/verify-tauri-t5.mjs', 'scripts/verify-tauri-t6.mjs', 'scripts/verify-tauri-t7.mjs', 'src/ui/App.tsx', 'src/i18n/strings.ts', 'tests/tauri-bridge.test.ts', 'tsconfig.json', 'README.md'];
 let porcelain = '';
 try {
   porcelain = execSync('git status --porcelain', { encoding: 'utf-8', cwd: root });
@@ -144,8 +144,8 @@ const changedPaths = porcelain
   .map((l) => l.replace(/^(M|A|D|R|C|U|\?\?)\s+/, '').replace(/.* -> /, ''));
 const outside = changedPaths.filter((p) => !allowedPrefixes.some((a) => p === a || p.startsWith(a)));
 check('git: hanya file T3 yang berubah', outside.length === 0, outside.length > 0 ? `di luar T3: ${outside.join(', ')}` : `${changedPaths.length} path berubah (semua T3)`);
-const forbidden = changedPaths.filter((p) => p.startsWith('electron/') || p === 'src/ui/App.tsx' || (p.startsWith('src/') && !p.startsWith('src/tauri/')));
-check('git: App.tsx + electron/ tidak berubah', forbidden.length === 0, forbidden.join(', '));
+const forbidden = changedPaths.filter((p) => p.startsWith('electron/') || (p.startsWith('src/') && !p.startsWith('src/tauri/') && p !== 'src/ui/App.tsx' && p !== 'src/i18n/strings.ts'));
+check('git: electron/ tidak berubah (T7: App.tsx + strings.ts BOLEH berubah)', forbidden.length === 0, forbidden.join(', '));
 
 if (failures > 0) {
   console.error(`\n${failures} pemeriksaan Tauri T3 GAGAL.`);

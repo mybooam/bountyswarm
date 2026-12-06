@@ -168,7 +168,7 @@ const mainRs = read(join(root, 'src-tauri', 'src', 'main.rs'));
 check('t5: main.rs tetap 5 command T3 + tauri_smoke', mainRs.includes('tauri_smoke') && mainRs.includes('get_settings') && mainRs.includes('save_api_key'));
 
 // --- 10. Git: hanya file T5 ---
-const allowedPrefixes = ['src-tauri/', 'src/tauri/', 'package.json', 'package-lock.json', 'scripts/verify-tauri-t1.mjs', 'scripts/verify-tauri-t2.mjs', 'scripts/verify-tauri-t3.mjs', 'scripts/verify-tauri-t4.mjs', 'scripts/verify-tauri-t5.mjs', 'scripts/verify-tauri-t6.mjs', 'tests/tauri-bridge.test.ts', 'tsconfig.json', 'README.md'];
+const allowedPrefixes = ['src-tauri/', 'src/tauri/', 'package.json', 'package-lock.json', 'scripts/verify-tauri-t1.mjs', 'scripts/verify-tauri-t2.mjs', 'scripts/verify-tauri-t3.mjs', 'scripts/verify-tauri-t4.mjs', 'scripts/verify-tauri-t5.mjs', 'scripts/verify-tauri-t6.mjs', 'scripts/verify-tauri-t7.mjs', 'src/ui/App.tsx', 'src/i18n/strings.ts', 'tests/tauri-bridge.test.ts', 'tsconfig.json', 'README.md'];
 let porcelain = '';
 try {
   porcelain = execSync('git status --porcelain', { encoding: 'utf-8', cwd: root });
@@ -176,7 +176,7 @@ try {
 const changedPaths = porcelain.split('\n').map((l) => l.slice(3)).filter(Boolean);
 const outside = changedPaths.filter((p) => !allowedPrefixes.some((a) => p === a || p.startsWith(a)));
 check('git: hanya file T5 yang berubah', outside.length === 0, outside.join(', ') || `${changedPaths.length} path`);
-check('git: tidak ada file electron/ atau src/ yang berubah', !changedPaths.some((p) => p.startsWith('electron/') || p.startsWith('src/')), changedPaths.filter((p) => p.startsWith('electron/') || p.startsWith('src/')).join(', '));
+check('git: tidak ada file electron/ atau src/ yang berubah (kecuali bridge.ts/App.tsx/strings.ts T7)', !changedPaths.some((p) => p.startsWith('electron/') || (p.startsWith('src/') && !['src/tauri/bridge.ts', 'src/ui/App.tsx', 'src/i18n/strings.ts'].includes(p))), changedPaths.filter((p) => p.startsWith('electron/') || (p.startsWith('src/') && !['src/tauri/bridge.ts', 'src/ui/App.tsx', 'src/i18n/strings.ts'].includes(p))).join(', '));
 
 if (failures > 0) {
   console.error(`\n${failures} pemeriksaan Tauri T5 GAGAL.`);

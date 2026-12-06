@@ -1396,6 +1396,134 @@ npm run verify:tauri-t6          # MCP server + pipeline + paritas + git
   + pemanggilan tool dicatat dengan timestamp.
 - Tool ofensif hanya jalan setelah persetujuan eksplisit Bos (Fase 3).
 
+## Migrasi Tauri — T7 (Stores + Command Pipeline + Migrasi App.tsx)
+
+**Status: stores file + 15 command pipeline + migrasi App.tsx ke
+bridge selesai — aplikasi Tauri kini punya seluruh jalur perintah
+Bos (execute → approval → full-scan → riwayat + jadwal), dengan
+`src/ui/App.tsx` yang sama persis memanggil `bridge.*` sehingga
+Electron dan Tauri berbagi satu UI.** Electron tetap tidak berubah
+dan tetap menjadi aplikasi yang berjalan; `cargo check` app crate
+tetap belum berjalan di sandbox (gdk-sys) — command Rust di bawah
+ini diverifikasi STRUKTURAL saja (rustfmt + verify script +
+kontrak nama/argumen), BUKAN ter-compile.
+
+Yang ditambahkan:
+- `src-tauri/crates/core/src/stores/` (modul baru) — `scope.rs`
+  (load/save `scope.json` 0600; hilang → kosong; rusak →
+  `scope.unreadable`), `schedules.rs` (port murni
+  `src/schedules/schedules.ts`: `validate_schedule` /
+  `validate_schedule_list` wrapper `{schedules}`, maks 20,
+  `compute_next_run` harian/mingguan via `chrono::Local`,
+  `is_schedule_due` / `due_schedules` / `advance_schedule`
+  (aturan majukan-nextRunAt-dulu), `build_schedule_steps`
+  (nuclei membawa `templates: "http/technologies"`, TANPA field
+  args), `upsert_schedule` (pertahankan createdAt+lastRunAt,
+  nextRunAt dihitung ulang hanya bila target/jam/frekuensi/hari
+  berubah); load/save `schedules.json` 0600 TANPA trailing
+  newline — paritas TS), `history.rs` (port
+  `electron/scanHistory.ts`: `load_history` / `append_scan` /
+  `save_history` / `delete_scan`, `scans.json` 0600, maks 100,
+  report dipotong 20.000 karakter, terbaru di depan; tipe
+  `ScanRecord` dipakai ulang dari pipeline sehingga file
+  Electron lama tetap terbaca; `FileScanRecorder` = implementasi
+  nyata trait `ScanRecorder` T6). Plus: `is_valid_command`
+  (3–2000 karakter), `OllamaStatus: Serialize`,
+  `PipelineRunner::is_running()` untuk ticker.
+- `src-tauri/src/commands/approval.rs` (baru) —
+  `UiApprovalRequester` (implementasi `ApprovalRequester` T6):
+  emit event `bounty:approval-request` (payload sama persis
+  dengan `ApprovalRequest` Electron) lalu tunggu jawaban lewat
+  channel mpsc, timeout 5 menit (`APPROVAL_TIMEOUT`) → ditolak +
+  audit `ApprovalDenied`; single-flight defensif (pending sudah
+  ada → `ApprovalOutcome::denied`, tanpa menimpa dialog); token
+  diterbitkan dari `ApprovalStore` yang sama dengan server MCP,
+  terikat target ternormalisasi validator. `TauriEvents` (emit
+  `bounty:pipeline-stage` + `bounty:agent-status`) dan `AgentLlm`
+  (port `llmFor`: prioritas per agen, kunci dari KeyVault).
+- `src-tauri/src/commands/pipeline_cmds.rs` (baru) — 7 command:
+  `execute_command` (Planner core + audit `BossCommand` /
+  `PlannerPlanCreated`; TANPA field `note` — bridge yang
+  menerjemahkan note), `run_full_scan` (`validate_plan_payload`
+  + `ApprovalMode::Interactive` + `spawn_blocking`),
+  `request_tool_run`, `get_agent_status`, `resolve_approval`
+  (requestId tidak cocok → `approval.notFound`, pending
+  dipulihkan), `submit_report` (simulasi — audit
+  `ReportSubmitted {simulated: true}`, panjang 50–100.000),
+  `get_ollama_status` (`check_ollama_status` T4).
+- `src-tauri/src/commands/stores_cmds.rs` (baru) — 8 command:
+  `get_scope` / `save_scope`, `get_schedules` /
+  `save_schedule` (via `upsert_schedule` core) /
+  `delete_schedule` / `run_schedule_now` (pipeline preapproved
+  lalu majukan nextRunAt), `get_scan_history` / `delete_scan`,
+  plus `check_due_schedules` (ticker: kosong bila MCP belum
+  jalan / pipeline berjalan → `schedule.skipped`; majukan
+  nextRunAt DULU baru run; audit `schedule.ran` /
+  `schedule.run_failed`).
+- `src-tauri/src/main.rs` — `.setup()` kini membuat
+  `Arc<AppState>` (scope/schedules/settings dimuat dari disk,
+  gagal → default + audit), memulai server MCP
+  (`start_mcp_server`, 127.0.0.1:0, Bearer acak per-launch di
+  memori), self-check `list_mcp_tools`, dan thread ticker
+  (tick pertama 30 dtk setelah start, lalu tiap 60 dtk).
+  `generate_handler!` kini 21 command (5 T3 + 15 T7 +
+  `tauri_smoke`). `AppState` diperluas: `mcp_url` +
+  `mcp_bearer_token` + `approval_store` (dipakai BERSAMA server
+  MCP) + `pipeline_runner` + `schedules`/`scope` di memori +
+  `agent_status` + `pending_approval` single-flight +
+  `mcp_server`. `Cargo.toml` app crate: `rand = "0.9"` untuk
+  token Bearer per-launch.
+- `src/tauri/bridge.ts` diperluas — semua fungsi bagian B +
+  event subscribe `onApprovalRequest` / `onPipelineStage` /
+  `onAgentStatus` via `listen()` dari `@tauri-apps/api/event`
+  (payload SAMA seperti Electron); `executeCommand` menghitung
+  `note` dari `source`/`fallbackReason` (kunci
+  `main.planNoteLlm` / `main.planNoteFallback`); HackerOne
+  disusun dari command KeyVault T3 (JSON `{"username","token"}`
+  di provider `hackerone`, TANPA command Rust baru — di mode
+  Tauri `getHackerOneStatus` mengembalikan `username: null`).
+- `src/ui/App.tsx` — SELURUH 66 call-site `window.bountyAPI.*`
+  kini `bridge.*` (import namespace — handler lokal bernama
+  sama, mis. `saveSchedule`, jadi bukan named import). TIDAK ADA
+  lagi `window.bountyAPI.` di App.tsx; semua `tr()`/heading/
+  `data-theme` panel dipertahankan. `src/i18n/strings.ts` +1
+  kunci: `bridge.tauriNotAvailable` (ID+EN).
+- Operasi yang DITUNDA ke T8 (stub bridge: mode Tauri melempar
+  error berkode `tauri.notAvailable`, mode Electron tetap
+  mendelegasikan): ekspor/impor scope, status + update template
+  Nuclei, `submitReportHackerOne`, `pickAttachments`, ekspor CSV
+  riwayat, ekspor/impor backup, ekspor/impor tema, ekspor
+  laporan (md/pdf), `getHackerOneReports` /
+  `importHackerOneReports` / `openHackerOneReport`, dan seluruh
+  update otomatis (`getUpdateState` / `checkForUpdates` /
+  `downloadUpdate` / `installUpdate` / `onUpdateStatus` —
+  pengecualian: `onUpdateStatus` di Tauri mengembalikan
+  unsubscribe no-op, bukan throw, supaya `useEffect` App.tsx
+  tidak rusak). Notifikasi OS juga ditunda (butuh plugin).
+  Alasan: semuanya butuh dialog file sistem / plugin / API
+  HackerOne / updater yang belum bisa diverifikasi di sandbox.
+- Verifikasi: `cargo test -p bountyswarm-core` **280/280**
+  (249 lama + 31 baru T7: scope 7, schedules 13, history 9,
+  validate 1, pipeline `is_running` 1), 0 warning;
+  `tests/tauri-bridge.test.ts` **35 test** (14 lama + 21 baru
+  T7: kontrak invoke, delegasi Electron, stub tunda,
+  `listen()`, komposisi H1, terjemahan note);
+  `scripts/verify-tauri-t7.mjs` **96/96** (stores, tabel
+  kontrak 15 command + 11 nama argumen, AppState, alur
+  approval, ticker, main.rs, bridge + App.tsx, rustfmt bersih
+  9 file Rust); Vitest **366/366**; build Electron lulus;
+  smoke Electron via xvfb lulus (`app.start` baru +
+  `mcpToolsVerified` 3 tool); verify fase 10–30 + t1–t6
+  LULUS (t1–t6 diperbarui mengikuti preseden: allowlist git +
+  cek `main.rs`/`bridge` yang memang diubah T7).
+- Batasan jujur: command Rust T7 BELUM ter-compile di mana pun
+  (app crate tidak bisa `cargo check` di sandbox — gdk-sys;
+  prasyarat Windows belum terverifikasi); pipeline Tauri belum
+  teruji end-to-end di aplikasi (butuh run Tauri + UI di
+  Windows); keychain OS hidup belum teruji; satu flake
+  `cargo test` di verify-tauri-t6/t7 (lock direktori target
+  sesaat — lolos saat di-run ulang, sama seperti T6).
+
 ## Menjalankan
 
 ```bash
@@ -1443,4 +1571,4 @@ yang benar, bukan bug. Jalankan `gnome-keyring-daemon --start` dulu.
 28. **Fase 28:** Mode kontras tinggi ✅ — tri-state (Otomatis/Nyala/Mati, mengikuti OS — lihat Fase 30), WCAG AA ≥ 4.5:1 di varian terang+gelap, ikut file tema (lihat § Fase 28)
 29. **Fase 29:** Ukuran font ✅ — 4 preset (14/16/18/20), seluruh huruf ikut skala via rem, ikut settings + backup + file tema (lihat § Fase 29)
 30. **Fase 30:** Deteksi prefers-contrast OS ✅ — kontras tinggi tri-state (Otomatis/Nyala/Mati), mengikuti pengaturan kontras OS secara live, status efektif tampil di Pengaturan (lihat § Fase 30)
-31. **Migrasi Tauri — T1 scaffold ✅ + T2 KeyVault/audit/settings ✅ + T3 wiring IPC settings/KeyVault ✅ + T4 LLM providers + crew ✅ + T5 Executor + tool runners ✅ + T6 MCP server + pipeline ✅** — `src-tauri/` + CLI 2.13.0 + `tauri_smoke`; crate `bountyswarm-core` (249 test Rust lulus) dengan KeyVault via keyring, audit 52 event, settings toleran, 5 command Rust + bridge frontend `src/tauri/bridge.ts` (Electron↔Tauri), provider LLM (ureq rustls, tanpa OpenSSL) + Planner/Analyst/Reporter + Executor approval-first + runner nmap/nuclei/sqlmap (smoke nmap sungguhan lulus di sandbox; nuclei/sqlmap live belum diuji) + server MCP JSON-RPC 2.0 sungguhan di 127.0.0.1:0 (Bearer + approvalToken sekali pakai, diuji lewat HTTP sungguhan) + pipeline full-scan Executor→Analyst→Reporter (scopeGate sebelum approval, preapproved, recorder best-effort); Electron tetap yang jalan; `cargo check` app crate belum berjalan di sandbox (system deps tidak bisa diinstal via apt) — lihat § Migrasi Tauri — T1/T2/T3/T4/T5/T6. **T7 (stores + command pipeline + migrasi App.tsx) belum dimulai.**
+31. **Migrasi Tauri — T1 scaffold ✅ + T2 KeyVault/audit/settings ✅ + T3 wiring IPC settings/KeyVault ✅ + T4 LLM providers + crew ✅ + T5 Executor + tool runners ✅ + T6 MCP server + pipeline ✅ + T7 stores + command pipeline + migrasi App.tsx ✅** — `src-tauri/` + CLI 2.13.0 + `tauri_smoke`; crate `bountyswarm-core` (280 test Rust lulus) dengan KeyVault via keyring, audit 52 event, settings toleran, 20 command Rust (5 T3 + 15 T7) + bridge frontend `src/tauri/bridge.ts` (Electron↔Tauri) + App.tsx sepenuhnya di bridge (66 call-site), provider LLM (ureq rustls, tanpa OpenSSL) + Planner/Analyst/Reporter + Executor approval-first + runner nmap/nuclei/sqlmap (smoke nmap sungguhan lulus di sandbox; nuclei/sqlmap live belum diuji) + server MCP JSON-RPC 2.0 sungguhan di 127.0.0.1:0 (Bearer + approvalToken sekali pakai, diuji lewat HTTP sungguhan) + pipeline full-scan Executor→Analyst→Reporter (scopeGate sebelum approval, preapproved, recorder best-effort) + stores scope/schedules/history di core + ticker jadwal 60 dtk + approval interaktif (event + channel mpsc, timeout 5 menit); Electron tetap yang jalan; `cargo check` app crate belum berjalan di sandbox (system deps tidak bisa diinstal via apt) — lihat § Migrasi Tauri — T1/T2/T3/T4/T5/T6/T7. **T8 (operasi tunda: dialog file/H1/update/notifikasi) belum dimulai.**

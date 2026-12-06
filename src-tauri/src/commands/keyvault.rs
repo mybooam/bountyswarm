@@ -14,6 +14,7 @@ use bountyswarm_core::keyvault::{
 };
 use serde::Serialize;
 use serde_json::json;
+use std::sync::Arc;
 use tauri::State;
 
 /// `{ok: true}` — bentuk yang sama dengan handler Electron.
@@ -66,7 +67,7 @@ fn map_keyvault_error(e: KeyVaultError) -> CommandError {
 /// `apikey.notString` untuk kasus itu).
 #[tauri::command]
 pub fn save_api_key(
-    state: State<'_, AppState>,
+    state: State<'_, Arc<AppState>>,
     provider: serde_json::Value,
     api_key: serde_json::Value,
 ) -> Result<OkResponse, CommandError> {
@@ -106,7 +107,7 @@ pub fn save_api_key(
 /// Audit hanya bila berhasil (persis Electron).
 #[tauri::command]
 pub fn delete_api_key(
-    state: State<'_, AppState>,
+    state: State<'_, Arc<AppState>>,
     provider: serde_json::Value,
 ) -> Result<OkResponse, CommandError> {
     let provider = provider_arg(&provider)?;
@@ -126,7 +127,7 @@ pub fn delete_api_key(
 /// keychain (`encryption_available()` di core) — TIDAK di-hardcode
 /// `true` seperti handler Electron.
 #[tauri::command]
-pub fn get_api_key_status(state: State<'_, AppState>) -> ApiKeyStatus {
+pub fn get_api_key_status(state: State<'_, Arc<AppState>>) -> ApiKeyStatus {
     let vault = KeyVault::with_keyring(&state.user_data_dir);
     let configured = vault
         .list_configured_providers()

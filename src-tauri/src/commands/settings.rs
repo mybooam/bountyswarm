@@ -12,6 +12,7 @@ use bountyswarm_core::audit::{audit, AuditEvent};
 use bountyswarm_core::settings::{save_settings as core_save_settings, AppSettings, SettingsError};
 use serde::Serialize;
 use serde_json::json;
+use std::sync::Arc;
 use tauri::State;
 
 /// `{ok: true, settings}` — bentuk yang sama dengan handler Electron.
@@ -41,7 +42,7 @@ fn map_settings_error(e: SettingsError) -> CommandError {
 
 /// Salinan settings saat ini (in-memory).
 #[tauri::command]
-pub fn get_settings(state: State<'_, AppState>) -> AppSettings {
+pub fn get_settings(state: State<'_, Arc<AppState>>) -> AppSettings {
     lock_or_recover(&state.settings).clone()
 }
 
@@ -51,7 +52,7 @@ pub fn get_settings(state: State<'_, AppState>) -> AppSettings {
 /// yang menerima `unknown` lalu memvalidasi per-field di core).
 #[tauri::command]
 pub fn save_settings(
-    state: State<'_, AppState>,
+    state: State<'_, Arc<AppState>>,
     input: serde_json::Value,
 ) -> Result<SaveSettingsResponse, CommandError> {
     let user_data_dir = state.user_data_dir.clone();

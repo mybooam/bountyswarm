@@ -7,6 +7,8 @@
 
 use std::time::Duration;
 
+use serde::Serialize;
+
 use super::{GenerateOptions, LlmError, LlmProvider, ProviderId};
 
 pub const DEFAULT_OLLAMA_MODEL: &str = "llama3.1:8b";
@@ -49,14 +51,20 @@ fn to_error_message(msg: &str, model: &str) -> String {
             .to_string();
     }
     if msg_contains(msg, "timed out") {
-        return format!("Ollama kehabisan waktu ({model} mungkin masih memuat di CPU — coba lagi).");
+        return format!(
+            "Ollama kehabisan waktu ({model} mungkin masih memuat di CPU — coba lagi)."
+        );
     }
     format!("Ollama error: {msg}")
 }
 
 /// POST helper Ollama — port `postJson` lokal di `ollama.ts`.
 /// Mengembalikan pesan error yang SUDAH dipetakan seperti TS.
-fn post_json(url: &str, body: &serde_json::Value, timeout: Duration) -> Result<serde_json::Value, String> {
+fn post_json(
+    url: &str,
+    body: &serde_json::Value,
+    timeout: Duration,
+) -> Result<serde_json::Value, String> {
     let agent = super::http::agent_with_timeout(timeout);
     let body_str = serde_json::to_string(body).unwrap_or_default();
     let mut req = agent.post(url);
@@ -104,11 +112,16 @@ fn post_json(url: &str, body: &serde_json::Value, timeout: Duration) -> Result<s
 }
 
 /// Status Ollama — port `checkOllamaStatus` di TS.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// Serialize supaya command Tauri bisa mengembalikannya apa adanya
+/// (field sama persis dengan `OllamaStatus` di `electron/preload.ts`:
+/// `available`, `models`, `model`, `error?`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct OllamaStatus {
     pub available: bool,
     pub models: Vec<String>,
     pub model: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
 
@@ -134,7 +147,8 @@ pub fn check_ollama_status_with_base(base_url: &str) -> OllamaStatus {
                 };
             }
             let text = r.body_mut().read_to_string().unwrap_or_default();
-            let data: serde_json::Value = serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
+            let data: serde_json::Value =
+                serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
             let models: Vec<String> = data
                 .get("models")
                 .and_then(|m| m.as_array())
@@ -226,10 +240,7 @@ impl LlmProvider for OllamaProvider {
             OLLAMA_GENERATE_TIMEOUT,
         )
         .map_err(LlmError::Other)?;
-        let text = data
-            .get("response")
-            .and_then(|r| r.as_str())
-            .unwrap_or("");
+        let text = data.get("response").and_then(|r| r.as_str()).unwrap_or("");
         if text.trim().is_empty() {
             return Err(LlmError::other("Ollama mengembalikan respons kosong."));
         }
@@ -253,11 +264,12 @@ mod tests {
 
     #[test]
     fn generate_returns_response_text() {
-        let (base, rx, handle) = serve_once(200, r#"{"model":"llama3.1:8b","response":"halo dari ollama","done":true}"#);
+        let (base, rx, handle) = serve_once(
+            200,
+            r#"{"model":"llama3.1:8b","response":"halo dari ollama","done":true}"#,
+        );
         let p = OllamaProvider::with_base_url(base);
-        let out = p
-            .generate("hi", None, &GenerateOptions::default())
-            .unwrap();
+        let out = p.generate("hi", None, &GenerateOptions::default()).unwrap();
         assert_eq!(out, "halo dari ollama");
         let req = rx.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!(req.method, "POST");
@@ -288,7 +300,9 @@ mod tests {
     fn generate_empty_response_is_error() {
         let (base, _rx, handle) = serve_once(200, r#"{"response":"   "}"#);
         let p = OllamaProvider::with_base_url(base);
-        let err = p.generate("hi", None, &GenerateOptions::default()).unwrap_err();
+        let err = p
+            .generate("hi", None, &GenerateOptions::default())
+            .unwrap_err();
         assert_eq!(err.to_string(), "Ollama mengembalikan respons kosong.");
         handle.join().unwrap();
     }
@@ -297,7 +311,9 @@ mod tests {
     fn generate_404_model_message_tells_pull() {
         let (base, _rx, handle) = serve_once(404, r#"{"error":"model 'llama3.1:8b' not found"}"#);
         let p = OllamaProvider::with_base_url(base);
-        let err = p.generate("hi", None, &GenerateOptions::default()).unwrap_err();
+        let err = p
+            .generate("hi", None, &GenerateOptions::default())
+            .unwrap_err();
         assert!(err.to_string().contains("Model tidak ditemukan di Ollama"));
         assert!(err.to_string().contains("ollama pull <model>"));
         handle.join().unwrap();
@@ -307,7 +323,9 @@ mod tests {
     fn generate_non_json_is_error() {
         let (base, _rx, handle) = serve_once(200, "bukan json{{{");
         let p = OllamaProvider::with_base_url(base);
-        let err = p.generate("hi", None, &GenerateOptions::default()).unwrap_err();
+        let err = p
+            .generate("hi", None, &GenerateOptions::default())
+            .unwrap_err();
         assert_eq!(
             err.to_string(),
             "Ollama mengembalikan respons bukan-JSON (HTTP 200)."
@@ -322,7 +340,9 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         drop(listener);
         let p = OllamaProvider::with_base_url(format!("http://127.0.0.1:{port}"));
-        let err = p.generate("hi", None, &GenerateOptions::default()).unwrap_err();
+        let err = p
+            .generate("hi", None, &GenerateOptions::default())
+            .unwrap_err();
         assert_eq!(
             err.to_string(),
             "Tidak bisa terhubung ke Ollama di 127.0.0.1:11434. Jalankan `ollama serve` di mesin ini, lalu coba lagi."

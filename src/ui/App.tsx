@@ -12,6 +12,7 @@ import { computeWeeklySummary, weeklySummaryMarkdown } from '../history/weeklySu
 import { EMPTY_FILTERS, filterHistory, historyPrograms, isFiltering, type HistoryFilters } from '../history/searchHistory';
 import { formatFindingCopy, type FindingContext, type FindingLike } from '../history/findingDetail';
 import { formatUpdateStatus, type UpdateState } from '../updates/updateState';
+import * as bridge from '../tauri/bridge';
 
 const SCOPE_TOOLS: { id: ScopeTool; label: string }[] = [
   { id: 'nmap', label: 'nmap' },
@@ -137,25 +138,25 @@ export default function App() {
   const [keyMsg, setKeyMsg] = useState('');
 
   useEffect(() => {
-    window.bountyAPI.getAgentStatus().then(setStatus).catch(() => undefined);
-    window.bountyAPI.getApiKeyStatus().then((s) => setConfigured(s.configured)).catch(() => undefined);
-    window.bountyAPI.getHackerOneStatus().then(setH1Status).catch(() => undefined);
-    window.bountyAPI.getScope().then((s) => setScopeDraft(s.programs)).catch(() => undefined);
-    window.bountyAPI.getNucleiTemplatesStatus().then(setTplStatus).catch(() => undefined);
-    window.bountyAPI.getScanHistory().then(setHistory).catch(() => undefined);
-    window.bountyAPI.getSettings().then(setSettings).catch(() => undefined);
-    window.bountyAPI.getSchedules().then(setSchedules).catch(() => undefined);
-    window.bountyAPI.getUpdateState().then(setUpdateState).catch(() => undefined);
-    window.bountyAPI.getAuditLogInfo().then(setAuditInfo).catch(() => undefined);
-    window.bountyAPI.getHackerOneReports().then(setH1Reports).catch(() => undefined);
+    bridge.getAgentStatus().then(setStatus).catch(() => undefined);
+    bridge.getApiKeyStatus().then((s) => setConfigured(s.configured)).catch(() => undefined);
+    bridge.getHackerOneStatus().then(setH1Status).catch(() => undefined);
+    bridge.getScope().then((s) => setScopeDraft(s.programs)).catch(() => undefined);
+    bridge.getNucleiTemplatesStatus().then(setTplStatus).catch(() => undefined);
+    bridge.getScanHistory().then(setHistory).catch(() => undefined);
+    bridge.getSettings().then(setSettings).catch(() => undefined);
+    bridge.getSchedules().then(setSchedules).catch(() => undefined);
+    bridge.getUpdateState().then(setUpdateState).catch(() => undefined);
+    bridge.getAuditLogInfo().then(setAuditInfo).catch(() => undefined);
+    bridge.getHackerOneReports().then(setH1Reports).catch(() => undefined);
     refreshOllama();
-    const offStatus = window.bountyAPI.onAgentStatus(setStatus);
-    const offUpdate = window.bountyAPI.onUpdateStatus(setUpdateState);
-    const offApproval = window.bountyAPI.onApprovalRequest((req) => {
+    const offStatus = bridge.onAgentStatus(setStatus);
+    const offUpdate = bridge.onUpdateStatus(setUpdateState);
+    const offApproval = bridge.onApprovalRequest((req) => {
       setApproval(req);
       setStepStatus((prev) => ({ ...prev, [req.stepId]: 'waiting-approval' }));
     });
-    const offStage = window.bountyAPI.onPipelineStage(setPipelineStage);
+    const offStage = bridge.onPipelineStage(setPipelineStage);
     return () => {
       offStatus();
       offApproval();
@@ -263,7 +264,7 @@ export default function App() {
 
   async function refreshOllama() {
     try {
-      setOllama(await window.bountyAPI.getOllamaStatus());
+      setOllama(await bridge.getOllamaStatus());
     } catch {
       setOllama(null);
     }
@@ -273,7 +274,7 @@ export default function App() {
     setError('');
     setBusy(true);
     try {
-      const res = await window.bountyAPI.executeCommand(command);
+      const res = await bridge.executeCommand(command);
       setPlan(res.plan);
       setPlanSource(res.source);
       setPlanScope(res.scope ?? []);
@@ -294,7 +295,7 @@ export default function App() {
     setStepStatus((prev) => ({ ...prev, [step.id]: 'running' }));
     try {
       const tool = `run_${step.tool}` as 'run_nmap' | 'run_nuclei' | 'run_sqlmap';
-      const result = await window.bountyAPI.requestToolRun(step.id, tool, step.target);
+      const result = await bridge.requestToolRun(step.id, tool, step.target);
       setStepResults((prev) => ({ ...prev, [step.id]: result }));
       setStepStatus((prev) => ({ ...prev, [step.id]: result.status }));
     } catch (e) {
@@ -311,7 +312,7 @@ export default function App() {
     setApproval(null);
     setStepStatus((prev) => ({ ...prev, [req.stepId]: 'running' }));
     try {
-      await window.bountyAPI.resolveApproval(req.requestId, approved);
+      await bridge.resolveApproval(req.requestId, approved);
     } catch (e) {
       setError(e instanceof Error ? e.message : tr('error.answerApproval'));
     }
@@ -324,10 +325,10 @@ export default function App() {
     setScanning(true);
     setPipelineStage({ stage: 'executor', detail: tr('dashboard.planStarting') });
     try {
-      const res = await window.bountyAPI.runFullScan(plan);
+      const res = await bridge.runFullScan(plan);
       setFullScan(res);
       setReportDraft(res.report.markdown);
-      window.bountyAPI.getScanHistory().then(setHistory).catch(() => undefined);
+      bridge.getScanHistory().then(setHistory).catch(() => undefined);
       const statuses: Record<string, string> = {};
       const results: Record<string, ToolRunResult> = {};
       for (const r of res.executorResults) {
@@ -351,7 +352,7 @@ export default function App() {
       return;
     }
     try {
-      await window.bountyAPI.saveHackerOne(u, t);
+      await bridge.saveHackerOne(u, t);
       setH1Token('');
       setH1Status({ configured: true, username: u });
       setH1Msg(tr('h1.saved', { u }));
@@ -364,7 +365,7 @@ export default function App() {
   async function saveScope() {
     try {
       const scope: ScopeFile = { programs: scopeDraft };
-      await window.bountyAPI.saveScope(scope);
+      await bridge.saveScope(scope);
       setScopeMsg(tr('scope.saved', { n: scope.programs.length }));
     } catch (e) {
       setScopeMsg(e instanceof Error ? e.message : tr('error.saveScope'));
@@ -378,7 +379,7 @@ export default function App() {
   /** Fase 7 — Ekspor scope ke file JSON (dialog simpan sistem). */
   async function exportScope() {
     try {
-      const res = await window.bountyAPI.exportScope();
+      const res = await bridge.exportScope();
       setScopeMsg(res.ok ? tr('scope.exported', { path: res.path ?? 'file' }) : tr('common.exportCancelled'));
     } catch (e) {
       setScopeMsg(e instanceof Error ? e.message : tr('error.exportScope'));
@@ -388,7 +389,7 @@ export default function App() {
   /** Fase 7 — Impor scope dari file JSON (divalidasi penuh di main). */
   async function importScope() {
     try {
-      const res = await window.bountyAPI.importScope();
+      const res = await bridge.importScope();
       if (!res.ok) {
         setScopeMsg(tr('common.importCancelled'));
         return;
@@ -406,7 +407,7 @@ export default function App() {
     setTplUpdating(true);
     setTplMsg(tr('templates.downloading'));
     try {
-      const res = await window.bountyAPI.updateNucleiTemplates();
+      const res = await bridge.updateNucleiTemplates();
       setTplStatus(res.status);
       setTplMsg(
         tr('templates.updated', {
@@ -434,7 +435,7 @@ export default function App() {
     const severity = top === 'info' ? 'none' : (top ?? 'medium');
     try {
       setH1SubmitMsg(tr('h1.sending'));
-      const res = await window.bountyAPI.submitReportHackerOne(handle, title, reportDraft, severity, attachments.map((a) => a.path));
+      const res = await bridge.submitReportHackerOne(handle, title, reportDraft, severity, attachments.map((a) => a.path));
       setH1ReportUrl(res.url);
       const attachNote =
         attachments.length > 0
@@ -456,7 +457,7 @@ export default function App() {
   /** Fase 8 — Pilih lampiran lewat dialog sistem (maks 5, 10 MB/file). */
   async function pickAttachments() {
     try {
-      const res = await window.bountyAPI.pickAttachments();
+      const res = await bridge.pickAttachments();
       if (!res.ok) return;
       const merged = [...attachments];
       for (const f of res.files) {
@@ -473,7 +474,7 @@ export default function App() {
   /** Fase 8 — Hapus satu entri riwayat scan. */
   async function deleteScanEntry(id: string) {
     try {
-      const res = await window.bountyAPI.deleteScan(id);
+      const res = await bridge.deleteScan(id);
       setHistory(res.history);
       setCompareIds((prev) => prev.filter((x) => x !== id));
     } catch (e) {
@@ -495,7 +496,7 @@ export default function App() {
   /** Fase 9 — Nyalakan/matikan notifikasi selesai scan. */
   async function toggleNotifications(enabled: boolean) {
     try {
-      const res = await window.bountyAPI.saveSettings({ ...settings, notificationsEnabled: enabled });
+      const res = await bridge.saveSettings({ ...settings, notificationsEnabled: enabled });
       setSettings(res.settings);
     } catch (e) {
       setError(e instanceof Error ? e.message : tr('error.saveSettings'));
@@ -506,7 +507,7 @@ export default function App() {
   async function importHackerOneReports() {
     setH1Importing(true);
     try {
-      const res = await window.bountyAPI.importHackerOneReports();
+      const res = await bridge.importHackerOneReports();
       setH1Reports({ importedAt: res.importedAt, reports: res.reports });
       setH1ImportMsg(tr('h1.imported', { n: res.reports.length }));
     } catch (e) {
@@ -520,14 +521,14 @@ export default function App() {
   async function exportAuditLog(format: 'jsonl' | 'csv') {
     try {
       setAuditMsg(tr('audit.exporting'));
-      const res = await window.bountyAPI.exportAuditLog(format);
+      const res = await bridge.exportAuditLog(format);
       if (!res.ok) {
         setAuditMsg(tr('common.exportCancelled'));
         return;
       }
       const skipped = res.skipped && res.skipped > 0 ? tr('audit.skippedLines', { n: res.skipped }) : '';
       setAuditMsg(tr('audit.exported', { path: res.path ?? 'file', lines: res.lines ?? 0, format: format.toUpperCase(), skipped }));
-      window.bountyAPI.getAuditLogInfo().then(setAuditInfo).catch(() => undefined);
+      bridge.getAuditLogInfo().then(setAuditInfo).catch(() => undefined);
     } catch (e) {
       setAuditMsg(e instanceof Error ? e.message : tr('error.exportAudit'));
     }
@@ -536,7 +537,7 @@ export default function App() {
   /** Fase 20 — Aktif/nonaktifkan pemeriksaan pembaruan saat aplikasi dibuka. */
   async function toggleUpdates(enabled: boolean) {
     try {
-      const res = await window.bountyAPI.saveSettings({ ...settings, updatesEnabled: enabled });
+      const res = await bridge.saveSettings({ ...settings, updatesEnabled: enabled });
       setSettings(res.settings);
     } catch (e) {
       setError(e instanceof Error ? e.message : tr('error.saveSettings'));
@@ -546,21 +547,21 @@ export default function App() {
   /** Fase 20 — Periksa / unduh / pasang pembaruan (pemasangan = restart aplikasi). */
   async function checkForUpdates() {
     try {
-      setUpdateState(await window.bountyAPI.checkForUpdates());
+      setUpdateState(await bridge.checkForUpdates());
     } catch (e) {
       setError(e instanceof Error ? e.message : tr('error.checkUpdates'));
     }
   }
   async function downloadUpdate() {
     try {
-      setUpdateState(await window.bountyAPI.downloadUpdate());
+      setUpdateState(await bridge.downloadUpdate());
     } catch (e) {
       setError(e instanceof Error ? e.message : tr('error.downloadUpdate'));
     }
   }
   async function installUpdate() {
     try {
-      await window.bountyAPI.installUpdate();
+      await bridge.installUpdate();
     } catch (e) {
       setError(e instanceof Error ? e.message : tr('error.installUpdate'));
     }
@@ -569,7 +570,7 @@ export default function App() {
   /** Fase 16 — Mode fokus: sembunyikan/tampilkan panel sekunder (tersimpan di settings). */
   async function toggleFocusMode() {
     try {
-      const res = await window.bountyAPI.saveSettings({ ...settings, focusMode: !settings.focusMode });
+      const res = await bridge.saveSettings({ ...settings, focusMode: !settings.focusMode });
       setSettings(res.settings);
     } catch (e) {
       setError(e instanceof Error ? e.message : tr('error.saveSettings'));
@@ -579,7 +580,7 @@ export default function App() {
   /** Fase 10 — Ganti tema tampilan (sistem/gelap/terang). */
   async function changeTheme(theme: AppSettings['theme']) {
     try {
-      const res = await window.bountyAPI.saveSettings({ ...settings, theme });
+      const res = await bridge.saveSettings({ ...settings, theme });
       setSettings(res.settings);
     } catch (e) {
       setError(e instanceof Error ? e.message : tr('error.saveSettings'));
@@ -589,7 +590,7 @@ export default function App() {
   /** Fase 24 — Ganti bahasa UI (Indonesia/Inggris), tersimpan di pengaturan. */
   async function changeLanguage(language: Language) {
     try {
-      const res = await window.bountyAPI.saveSettings({ ...settings, language });
+      const res = await bridge.saveSettings({ ...settings, language });
       setSettings(res.settings);
     } catch (e) {
       setError(e instanceof Error ? e.message : tr('error.saveSettings'));
@@ -599,7 +600,7 @@ export default function App() {
   /** Fase 26 — Ganti warna aksen (preset atau hex kustom), tersimpan di pengaturan. */
   async function changeAccent(accent: AccentChoice) {
     try {
-      const res = await window.bountyAPI.saveSettings({ ...settings, accent });
+      const res = await bridge.saveSettings({ ...settings, accent });
       setSettings(res.settings);
     } catch (e) {
       setError(e instanceof Error ? e.message : tr('error.saveSettings'));
@@ -609,7 +610,7 @@ export default function App() {
   /** Fase 30 — Ganti mode kontras tinggi (otomatis/nyala/mati), tersimpan di pengaturan. */
   async function changeHighContrast(highContrast: HighContrastChoice) {
     try {
-      const res = await window.bountyAPI.saveSettings({ ...settings, highContrast });
+      const res = await bridge.saveSettings({ ...settings, highContrast });
       setSettings(res.settings);
     } catch (e) {
       setError(e instanceof Error ? e.message : tr('error.saveSettings'));
@@ -619,7 +620,7 @@ export default function App() {
   /** Fase 29 — Ganti ukuran font aplikasi (kecil/sedang/besar/sangat besar), tersimpan di pengaturan. */
   async function changeFontSize(fontSize: FontSizeChoice) {
     try {
-      const res = await window.bountyAPI.saveSettings({ ...settings, fontSize });
+      const res = await bridge.saveSettings({ ...settings, fontSize });
       setSettings(res.settings);
     } catch (e) {
       setError(e instanceof Error ? e.message : tr('error.saveSettings'));
@@ -630,7 +631,7 @@ export default function App() {
   async function cyclePanelThemeSetting(panelId: PanelId) {
     const current = (settings.panelThemes[panelId] ?? 'inherit') as PanelTheme;
     try {
-      const res = await window.bountyAPI.saveSettings({
+      const res = await bridge.saveSettings({
         ...settings,
         panelThemes: { ...settings.panelThemes, [panelId]: cyclePanelTheme(current) },
       });
@@ -662,7 +663,7 @@ export default function App() {
     }
     try {
       setExportMsg(tr('report.exporting', { format: format === 'pdf' ? 'PDF' : 'Markdown' }));
-      const res = await window.bountyAPI.exportReport({ markdown, title, format });
+      const res = await bridge.exportReport({ markdown, title, format });
       setExportMsg(res.ok ? tr('report.exported', { path: res.path ?? 'file' }) : tr('common.exportCancelled'));
     } catch (e) {
       setExportMsg(e instanceof Error ? e.message : tr('error.exportReport'));
@@ -673,7 +674,7 @@ export default function App() {
   async function exportBackup() {
     try {
       setBackupMsg(tr('backup.backingUp'));
-      const res = await window.bountyAPI.exportBackup();
+      const res = await bridge.exportBackup();
       if (!res.ok) {
         setBackupMsg(tr('common.backupCancelled'));
         return;
@@ -690,16 +691,16 @@ export default function App() {
   async function importBackup() {
     try {
       setBackupMsg(tr('backup.selecting'));
-      const res = await window.bountyAPI.importBackup();
+      const res = await bridge.importBackup();
       if (!res.ok) {
         setBackupMsg(res.cancelled ? tr('common.restoreCancelled') : tr('backup.restoreFailed', { errors: (res.errors ?? [tr('common.unknown')]).join(' ') }));
         return;
       }
       const r = res.restored;
-      window.bountyAPI.getScope().then((s) => setScopeDraft(s.programs)).catch(() => undefined);
-      window.bountyAPI.getScanHistory().then(setHistory).catch(() => undefined);
-      window.bountyAPI.getSettings().then(setSettings).catch(() => undefined);
-      window.bountyAPI.getSchedules().then(setSchedules).catch(() => undefined);
+      bridge.getScope().then((s) => setScopeDraft(s.programs)).catch(() => undefined);
+      bridge.getScanHistory().then(setHistory).catch(() => undefined);
+      bridge.getSettings().then(setSettings).catch(() => undefined);
+      bridge.getSchedules().then(setSchedules).catch(() => undefined);
       setBackupMsg(tr('backup.restored', { scans: r?.scans ?? 0, schedules: r?.schedules ?? 0, programs: r?.programs ?? 0, auditAppended: r?.auditAppended ?? 0 }));
     } catch (e) {
       setBackupMsg(e instanceof Error ? e.message : tr('error.importBackup'));
@@ -710,7 +711,7 @@ export default function App() {
   async function exportTheme() {
     try {
       setThemeMsg(tr('settings.themeFileExporting'));
-      const res = await window.bountyAPI.exportTheme();
+      const res = await bridge.exportTheme();
       if (!res.ok) {
         setThemeMsg(tr('common.exportCancelled'));
         return;
@@ -725,7 +726,7 @@ export default function App() {
   async function importTheme() {
     try {
       setThemeMsg(tr('settings.themeFileSelecting'));
-      const res = await window.bountyAPI.importTheme();
+      const res = await bridge.importTheme();
       if (!res.ok) {
         setThemeMsg(res.cancelled ? tr('common.importCancelled') : tr('settings.themeFileImportFailed', { errors: (res.errors ?? [tr('common.unknown')]).join(' ') }));
         return;
@@ -761,7 +762,7 @@ export default function App() {
     try {
       setExportMsg(tr('history.exporting'));
       const ids = isFiltering(historyFilters) ? filteredHistory.map((h) => h.id) : undefined;
-      const res = await window.bountyAPI.exportHistoryCsv(ids);
+      const res = await bridge.exportHistoryCsv(ids);
       setExportMsg(res.ok ? tr('history.exported', { n: res.scans ?? 0, path: res.path ?? 'file' }) : tr('common.exportCancelled'));
     } catch (e) {
       setExportMsg(e instanceof Error ? e.message : tr('error.exportHistory'));
@@ -788,7 +789,7 @@ export default function App() {
         lastRunAt: null,
         nextRunAt: 0,
       };
-      const res = await window.bountyAPI.saveSchedule(payload);
+      const res = await bridge.saveSchedule(payload);
       setSchedules(res.schedules);
       setSchedMsg(tr('schedule.saved', { name: payload.name }));
       setSchedForm({ id: null, name: '', target: '', tools: ['nmap'], cadence: 'daily', timeOfDay: '02:00', daysOfWeek: [1], enabled: true });
@@ -804,7 +805,7 @@ export default function App() {
 
   async function deleteSchedule(id: string) {
     try {
-      const res = await window.bountyAPI.deleteSchedule(id);
+      const res = await bridge.deleteSchedule(id);
       setSchedules(res.schedules);
       setSchedMsg(tr('schedule.deleted'));
     } catch (e) {
@@ -814,7 +815,7 @@ export default function App() {
 
   async function toggleSchedule(s: Schedule) {
     try {
-      const res = await window.bountyAPI.saveSchedule({ ...s, enabled: !s.enabled });
+      const res = await bridge.saveSchedule({ ...s, enabled: !s.enabled });
       setSchedules(res.schedules);
       setSchedMsg(tr('schedule.toggled', { name: s.name, state: s.enabled ? tr('schedule.disabled') : tr('schedule.enabled') }));
     } catch (e) {
@@ -825,12 +826,12 @@ export default function App() {
   async function runScheduleNow(s: Schedule) {
     try {
       setSchedMsg(tr('schedule.running', { name: s.name }));
-      const result = await window.bountyAPI.runScheduleNow(s.id);
+      const result = await bridge.runScheduleNow(s.id);
       setFullScan(result);
       setReportDraft(result.report.markdown);
       setSchedMsg(tr('schedule.finished', { name: s.name, n: result.analysis.findings.length }));
-      window.bountyAPI.getScanHistory().then(setHistory).catch(() => undefined);
-      window.bountyAPI.getSchedules().then(setSchedules).catch(() => undefined);
+      bridge.getScanHistory().then(setHistory).catch(() => undefined);
+      bridge.getSchedules().then(setSchedules).catch(() => undefined);
     } catch (e) {
       setSchedMsg(e instanceof Error ? e.message : tr('error.runSchedule'));
     }
@@ -842,7 +843,7 @@ export default function App() {
       return;
     }
     try {
-      const res = await window.bountyAPI.submitReport(reportDraft);
+      const res = await bridge.submitReport(reportDraft);
       setReportMsg(res.simulated ? tr('report.sentSimulated') : tr('report.sent'));
     } catch (e) {
       setReportMsg(e instanceof Error ? e.message : tr('error.submitReport'));
@@ -856,7 +857,7 @@ export default function App() {
       return;
     }
     try {
-      await window.bountyAPI.saveApiKey(provider, value);
+      await bridge.saveApiKey(provider, value);
       setKeyInputs((prev) => ({ ...prev, [provider]: '' }));
       setConfigured((prev) => (prev.includes(provider) ? prev : [...prev, provider]));
       setKeyMsg(tr('key.saved', { provider }));
@@ -1312,7 +1313,7 @@ export default function App() {
                         {r.teamHandle ? tr('hackerone.program', { handle: r.teamHandle }) : ''}
                         {r.createdAt ? ` • ${new Date(r.createdAt).toLocaleDateString(locale)}` : ''}
                       </span>{' '}
-                      <button className="ghost small" onClick={() => void window.bountyAPI.openHackerOneReport(r.url)}>
+                      <button className="ghost small" onClick={() => void bridge.openHackerOneReport(r.url)}>
                         {tr('hackerone.open')}
                       </button>
                     </li>
@@ -1630,7 +1631,7 @@ export default function App() {
                   <button
                     className="ghost"
                     onClick={() => {
-                      void window.bountyAPI.deleteApiKey(p.id).then(() => setConfigured((prev) => prev.filter((x) => x !== p.id)));
+                      void bridge.deleteApiKey(p.id).then(() => setConfigured((prev) => prev.filter((x) => x !== p.id)));
                     }}
                   >
                     {tr('common.delete')}
@@ -1666,7 +1667,7 @@ export default function App() {
                 <button
                   className="ghost"
                   onClick={() => {
-                    void window.bountyAPI.deleteHackerOne().then(() => setH1Status({ configured: false, username: null }));
+                    void bridge.deleteHackerOne().then(() => setH1Status({ configured: false, username: null }));
                   }}
                 >
                   {tr('common.delete')}
@@ -1862,7 +1863,7 @@ export default function App() {
               <button onClick={() => void updateTemplates()} disabled={tplUpdating}>
                 {tplUpdating ? tr('settings.templatesDownloading') : tplStatus && tplStatus.officialCount > 0 ? tr('settings.templatesUpdate') : tr('settings.templatesDownload')}
               </button>
-              <button className="ghost" onClick={() => window.bountyAPI.getNucleiTemplatesStatus().then(setTplStatus).catch(() => undefined)}>
+              <button className="ghost" onClick={() => bridge.getNucleiTemplatesStatus().then(setTplStatus).catch(() => undefined)}>
                 Periksa lagi
               </button>
             </div>

@@ -425,6 +425,12 @@ impl PipelineRunner {
         }
     }
 
+    /// Apakah ada pipeline yang sedang berjalan (guard single-flight).
+    /// Dipakai ticker jadwal untuk melewati tick tanpa mengantre run.
+    pub fn is_running(&self) -> bool {
+        self.running.load(Ordering::SeqCst)
+    }
+
     /// Jalankan full-scan: Executor → Analyst → Reporter, lalu rekam ke
     /// riwayat (best-effort). Langkah `manual` disaring di depan (sama
     /// seperti `run-full-scan` yang mem-filter sebelum memanggil
@@ -924,6 +930,13 @@ mod tests {
     pub struct SharedRecorder {
         pub records: Arc<StdMutex<Vec<ScanRecord>>>,
         pub fail: bool,
+    }
+
+    #[test]
+    fn is_running_false_when_idle() {
+        // T7: accessor guard single-flight untuk ticker jadwal.
+        assert!(!PipelineRunner::new().is_running());
+        assert!(!PipelineRunner::default().is_running());
     }
 
     impl ScanRecorder for SharedRecorder {

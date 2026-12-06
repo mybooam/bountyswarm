@@ -34,6 +34,23 @@ pub fn is_allowed_target(target: &str) -> bool {
     }
 }
 
+/// Perintah Bos yang valid — port `isValidCommand` dari
+/// `src/security/validate.ts`: string 3–2000 karakter (setelah trim)
+/// tanpa karakter kontrol (kecuali whitespace normal seperti tab dan
+/// newline).
+///
+/// Perbedaan yang didokumentasikan: panjang dihitung per karakter
+/// Unicode (TS per UTF-16 unit) — sama untuk ASCII.
+pub fn is_valid_command(input: &str) -> bool {
+    let trimmed = input.trim();
+    if trimmed.chars().count() < 3 || trimmed.chars().count() > 2000 {
+        return false;
+    }
+    !input.chars().any(|c| {
+        matches!(c, '\u{0000}'..='\u{0008}' | '\u{000B}' | '\u{000C}' | '\u{000E}'..='\u{001F}')
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -65,5 +82,18 @@ mod tests {
         assert!(!is_allowed_target("example.c"));
         assert!(!is_allowed_target("exa mple.com"));
         assert!(!is_allowed_target("172.17.0.1")); // quirk TS: hanya 172.16.
+    }
+
+    #[test]
+    fn valid_command_rules() {
+        assert!(is_valid_command("Pindai localhost"));
+        assert!(is_valid_command("  Pindai localhost  "));
+        assert!(is_valid_command("Pindai\ttarget\nbaris kedua"));
+        assert!(!is_valid_command("ab"));
+        assert!(!is_valid_command("   "));
+        assert!(!is_valid_command(&"x".repeat(2001)));
+        assert!(is_valid_command(&"x".repeat(2000)));
+        assert!(!is_valid_command("Pindai\u{0007}localhost"));
+        assert!(!is_valid_command("Pindai\u{0000}localhost"));
     }
 }
