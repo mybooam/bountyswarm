@@ -1,0 +1,19 @@
+[package]
+name = "bountyswarm-tauri"
+version = "0.1.0"
+edition = "2021"
+
+# BountySwarm — backend Tauri (Fase T1: scaffold).
+# Electron tetap menjadi aplikasi yang berjalan; crate ini baru berisi
+# satu command smoke dan akan diisi per-fase (T2+: KeyVault, LLM,
+# tool runners, MCP server, IPC commands).
+#
+# Versi tauri yang ter-resolve (Cargo.lock, 2026-12-06, via cargo metadata
+# di sandbox — registry crates.io ternyata bisa dijangkau cargo):
+# tauri 2.13.0, tauri-build 2.8.0, tauri-runtime 2.13.0.
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
