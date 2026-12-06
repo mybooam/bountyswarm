@@ -164,6 +164,8 @@ name = "bountyswarm-tauri"
 version = "0.1.0"
 dependencies = [
  "bountyswarm-core",
+ "serde",
+ "serde_json",
  "tauri",
  "tauri-build",
 ]

@@ -988,6 +988,100 @@ cargo test -p bountyswarm-core   # dari src-tauri/; cargo harus di PATH
 npm run verify:tauri-t2          # struktur + cargo test + paritas + git
 ```
 
+## Migrasi Tauri — T3 (Wiring IPC Settings + KeyVault)
+
+**Status: 5 command Rust + bridge frontend selesai — belum teruji
+compile/run (app crate tidak bisa di-`cargo check` di sandbox).
+App.tsx BELUM dimigrasi ke bridge (fase frontend tersendiri).**
+Electron tetap tidak berubah dan tetap menjadi aplikasi yang berjalan.
+
+Yang ditambahkan:
+- `src-tauri/src/commands/` — `mod.rs` (`CommandError` `{code,
+  message, params?}` + `AppState` + helper lock), `settings.rs`,
+  `keyvault.rs`. Thin wrapper di atas `bountyswarm-core`: tidak ada
+  logika validasi/penyimpanan yang diduplikasi. Command:
+  `get_settings`, `save_settings`, `save_api_key`, `delete_api_key`,
+  `get_api_key_status` — terdaftar di `generate_handler!` di
+  `main.rs` (plus `tauri_smoke` tetap ada). `AppState` diinisialisasi
+  di `.setup()`: user-data dir dari `app.path().app_data_dir()`,
+  settings in-memory (gagal load → default + audit `error`
+  `settings.load_failed`, persis startup Electron), bahasa aktif.
+- **Urutan validasi dipertahankan persis seperti Electron:** provider
+  dulu (`provider.unknown`), baru tipe apiKey (`apikey.notString`).
+  Argumen diterima sebagai `serde_json::Value` supaya validasi tipe
+  menghasilkan kode itu (bila dideklarasi `String`, Tauri menolak
+  argumen non-string sebelum fungsi jalan dan kodenya hilang).
+  Audit `key.saved` / `key.save_failed` / `key.deleted` /
+  `settings.saved` ditulis seperti Electron.
+- **`encryptionAvailable` di Tauri JUJUR (tidak di-hardcode `true`
+  seperti Electron):** probe read-only baru di core,
+  `encryption_available()` — baca entri keychain yang tidak pernah
+  ada (`__bountyswarm_probe__`); backend menjawab → `true`, error →
+  `false`. Tidak pernah panic, tidak pernah menulis. Test baru:
+  MemoryStore → `true`, FailingStore → `false`, KeyringStore →
+  tidak panic.
+- **Error:** `CommandError` memakai nama kode katalog Electron yang
+  sama (`provider.unknown`, `apikey.notString`,
+  `settings.unreadable` + `{detail}`, `settings.invalidJson`).
+  Error tanpa kode katalog memakai `keyvault.*` /
+  `settings.saveFailed` dengan pesan yang bisa dibaca — bridge
+  memakai pesan itu apa adanya (sama seperti error upstream Electron
+  yang diteruskan mentah).
+- `src/tauri/bridge.ts` — SATU API untuk dua backend: bila
+  `window.bountyAPI` ada (Electron) didelegasikan ke sana; bila tidak
+  ada (Tauri) memanggil `invoke()` dengan nama command + nama argumen
+  yang SAMA PERSIS dengan Rust (`get_settings`, `save_settings`
+  `{input}`, `save_api_key` `{provider, api_key}`, `delete_api_key`
+  `{provider}`, `get_api_key_status`). Error invoke diterjemahkan
+  lewat `errorMessage()` ke bahasa UI aktif (dibaca dari
+  `<html lang>`, fallback 'id'); kode tak dikenal → pesan mentah.
+  Error yang dilempar membawa `.code` seperti `CodedError`, supaya
+  penanganan error UI yang sudah ada (`e.message`) tetap bekerja.
+  `@tauri-apps/api` 2.13.0 sebagai dependency runtime (bukan
+  devDependency). `tsconfig.json` kini mencakup `src/tauri/**/*`
+  supaya bridge ikut di-typecheck `npm run build`.
+- `tests/tauri-bridge.test.ts` — 14 test Vitest: jalur Electron
+  (delegasi) + jalur Tauri (nama command + argumen invoke persis) +
+  terjemahan error berkode katalog vs mentah.
+- `scripts/verify-tauri-t3.mjs` — pemeriksaan: command terdaftar,
+  thin wrapper core, kecocokan nama command + argumen invoke,
+  delegasi Electron, `encryption_available` jujur, cargo test core,
+  test bridge, App.tsx + Electron tidak berubah. Skrip
+  `verify-tauri-t1`/`verify-tauri-t2` diperbarui: allowlist git kini
+  mencakup file T3 + pengecualian `src/tauri/` pada filter
+  "tidak ada file src/ yang berubah"; cek `generate_handler!` T1
+  dilonggarkan (command bertambah) dan cek "main.rs tetap scaffold
+  T1" di T2 diperbarui (tauri_smoke tetap ada).
+- `package.json`: dependency `@tauri-apps/api` ^2.13.0 + skrip baru
+  `verify:tauri-t3`.
+
+Gates T3 (sandbox, 2026-12-06):
+- `cargo test -p bountyswarm-core` — **47 test Rust lulus, 0 gagal**
+  (44 T2 + 3 probe `encryption_available` baru).
+- `npm test` — Vitest hijau (331 test lama + 14 test bridge baru).
+- `npm run verify:tauri-t3` — LULUS semua pemeriksaan.
+- Regresi: `npm run verify:tauri-t1` 32/32, `npm run verify:tauri-t2`
+  46/46, `npm run build` (Electron) lulus; `rustfmt --check` bersih
+  untuk file Rust baru.
+
+**Batasan jujur:**
+- Command Rust BELUM teruji compile/run di mana pun: app crate tidak
+  bisa `cargo check` di sandbox (gdk-sys, batasan T1). `rustfmt`
+  hanya membuktikan sintaksisnya parse. Pembuktian hidup butuh run
+  Tauri sungguhan di mesin Bos (Windows: `npm run tauri:dev`).
+- App.tsx BELUM memanggil bridge — call-site masih
+  `window.bountyAPI` (Electron). Migrasi call-site adalah fase
+  frontend tersendiri, supaya verify script Electron yang meng-grep
+  App.tsx tidak rusak tanpa manfaat terverifikasi.
+- Probe `encryption_available` bersifat read-only, tapi di macOS /
+  Linux yang keychain-nya terkunci bisa saja memicu dialog otorisasi
+  sistem saat pertama dipakai — belum teruji di mesin nyata.
+
+```bash
+cargo test -p bountyswarm-core   # dari src-tauri/; cargo harus di PATH
+npm run verify:tauri-t3          # command + bridge + paritas + git
+```
+
 ## Keamanan (tidak boleh dilonggarkan)
 
 - `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`
@@ -1047,4 +1141,4 @@ yang benar, bukan bug. Jalankan `gnome-keyring-daemon --start` dulu.
 28. **Fase 28:** Mode kontras tinggi ✅ — tri-state (Otomatis/Nyala/Mati, mengikuti OS — lihat Fase 30), WCAG AA ≥ 4.5:1 di varian terang+gelap, ikut file tema (lihat § Fase 28)
 29. **Fase 29:** Ukuran font ✅ — 4 preset (14/16/18/20), seluruh huruf ikut skala via rem, ikut settings + backup + file tema (lihat § Fase 29)
 30. **Fase 30:** Deteksi prefers-contrast OS ✅ — kontras tinggi tri-state (Otomatis/Nyala/Mati), mengikuti pengaturan kontras OS secara live, status efektif tampil di Pengaturan (lihat § Fase 30)
-31. **Migrasi Tauri — T1 scaffold ✅ + T2 KeyVault/audit/settings ✅** — `src-tauri/` + CLI 2.13.0 + `tauri_smoke`; crate `bountyswarm-core` (44 test Rust lulus) dengan KeyVault via keyring, audit 52 event, settings toleran; Electron tetap yang jalan; `cargo check` app crate belum berjalan di sandbox (system deps tidak bisa diinstal via apt) — lihat § Migrasi Tauri — T1/T2. **T3 (wiring IPC commands) belum dimulai.**
+31. **Migrasi Tauri — T1 scaffold ✅ + T2 KeyVault/audit/settings ✅ + T3 wiring IPC settings/KeyVault ✅** — `src-tauri/` + CLI 2.13.0 + `tauri_smoke`; crate `bountyswarm-core` (47 test Rust lulus) dengan KeyVault via keyring, audit 52 event, settings toleran; 5 command Rust + bridge frontend `src/tauri/bridge.ts` (Electron↔Tauri); Electron tetap yang jalan; `cargo check` app crate belum berjalan di sandbox (system deps tidak bisa diinstal via apt) — lihat § Migrasi Tauri — T1/T2/T3. **T4 (LLM providers + crew) belum dimulai.**

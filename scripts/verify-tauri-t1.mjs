@@ -88,7 +88,7 @@ check('cargo: Cargo.lock me-resolve tauri 2.x', lockedTauri !== null && lockedTa
 const mainRs = read('src-tauri/src/main.rs');
 check('rust: #[tauri::command] tauri_smoke ada', mainRs.includes('#[tauri::command]') && mainRs.includes('fn tauri_smoke()'));
 check('rust: tauri_smoke mengembalikan "ok"', mainRs.includes('"ok"'));
-check('rust: invoke_handler + Builder terdaftar', mainRs.includes('tauri::generate_handler![tauri_smoke]') && mainRs.includes('tauri::Builder::default()'));
+check('rust: invoke_handler mendaftarkan tauri_smoke + Builder', mainRs.includes('tauri::generate_handler!') && mainRs.includes('tauri_smoke') && mainRs.includes('tauri::Builder::default()'));
 
 // --- 5. package.json: skrip + CLI ---
 const pkg = JSON.parse(read('package.json'));
@@ -99,7 +99,7 @@ check('npm: @tauri-apps/cli 2.x sebagai devDependency', cliVersion !== null && c
 check('npm: skrip Electron tidak berubah', pkg.scripts?.dev?.includes('concurrently') && pkg.scripts?.dist?.includes('electron-builder --linux') && pkg.scripts?.['dist:win']?.includes('--win'));
 
 // --- 6. Electron tidak berubah ---
-const allowedPrefixes = ['src-tauri/', 'package.json', 'package-lock.json', 'scripts/verify-tauri-t1.mjs', 'scripts/verify-tauri-t2.mjs', 'README.md'];
+const allowedPrefixes = ['src-tauri/', 'src/tauri/', 'package.json', 'package-lock.json', 'scripts/verify-tauri-t1.mjs', 'scripts/verify-tauri-t2.mjs', 'scripts/verify-tauri-t3.mjs', 'tests/tauri-bridge.test.ts', 'tsconfig.json', 'README.md'];
 let porcelain = '';
 try {
   porcelain = execSync('git status --porcelain', { encoding: 'utf-8', cwd: new URL('../', import.meta.url).pathname });
@@ -113,8 +113,8 @@ const changedPaths = porcelain
   .map((l) => l.replace(/^(M|A|D|R|C|U|\?\?)\s+/, '').replace(/.* -> /, ''));
 const outside = changedPaths.filter((p) => !allowedPrefixes.some((a) => p === a || p.startsWith(a)));
 check('git: hanya file migrasi Tauri yang berubah', outside.length === 0, outside.length > 0 ? `di luar migrasi: ${outside.join(', ')}` : `${changedPaths.length} path berubah (semua migrasi Tauri)`);
-const electronTouched = changedPaths.filter((p) => p.startsWith('electron/') || p.startsWith('src/'));
-check('git: tidak ada file electron/ atau src/ yang berubah', electronTouched.length === 0, electronTouched.join(', '));
+const electronTouched = changedPaths.filter((p) => p.startsWith('electron/') || (p.startsWith('src/') && !p.startsWith('src/tauri/')));
+check('git: tidak ada file electron/ atau src/ (kecuali src/tauri/) yang berubah', electronTouched.length === 0, electronTouched.join(', '));
 
 if (failures > 0) {
   console.error(`\n${failures} pemeriksaan Tauri T1 GAGAL.`);

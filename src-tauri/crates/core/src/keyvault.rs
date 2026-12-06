@@ -80,6 +80,18 @@ pub trait SecretStore: Send + Sync {
     fn delete(&self, service: &str, user: &str) -> Result<(), StoreError>;
 }
 
+/// User keychain yang dipakai untuk probe ketersediaan backend.
+/// Tidak pernah ditulis oleh BountySwarm — hanya dibaca.
+pub const PROBE_USER: &str = "__bountyswarm_probe__";
+
+/// Apakah backend keychain OS tersedia — probe read-only: baca entri
+/// yang tidak pernah ada. `Ok(_)` (ada entri ATAU `NoEntry`) berarti
+/// backend menjawab; `Err` berarti backend mati/tidak terjangkau.
+/// Tidak pernah panic dan tidak pernah menulis apa pun.
+pub fn encryption_available<S: SecretStore>(store: &S) -> bool {
+    matches!(store.get(KEYCHAIN_SERVICE, PROBE_USER), Ok(_))
+}
+
 /// Implementasi asli: crate `keyring` (Secret Service Linux / DPAPI
 /// Windows / Keychain macOS). Satu entri per provider.
 pub struct KeyringStore;
@@ -512,5 +524,25 @@ mod tests {
             & 0o777;
         assert_eq!(mode, 0o600, "mode keys.json: {mode:o}");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn encryption_available_true_for_working_store() {
+        // MemoryStore selalu menjawab → backend dianggap tersedia.
+        assert!(encryption_available(&MemoryStore::new()));
+    }
+
+    #[test]
+    fn encryption_available_false_for_dead_store() {
+        // FailingStore selalu error → backend dianggap tidak tersedia.
+        assert!(!encryption_available(&FailingStore));
+    }
+
+    #[test]
+    fn encryption_available_keyring_probe_never_panics() {
+        // Probe keychain OS asli: di sandbox (tanpa Secret Service)
+        // hasilnya false; di mesin dengan keychain hidup hasilnya true.
+        // Yang diuji: tidak panic + hasil boolean, bukan nilai persis.
+        let _ = encryption_available(&KeyringStore);
     }
 }
