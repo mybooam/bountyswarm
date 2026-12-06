@@ -1,0 +1,16 @@
+//! BountySwarm core — logika murni Rust (migrasi Tauri T2).
+//!
+//! Modul ini TIDAK bergantung pada `tauri` supaya `cargo test` bisa jalan
+//! di sandbox (app crate butuh gdk-sys yang tidak ada di sini).
+//! Port setia dari modul Electron/TS:
+//! - `keyvault`: KeyVault (`src/security/keyVault.ts`) — via OS keychain.
+//! - `audit`: audit log (`src/security/auditLog.ts`).
+//! - `settings`: pengaturan aplikasi (`electron/settingsStore.ts`).
+//! - `validators`: validator murni (`src/ui/panelThemes.ts`,
+//!   `src/ui/accentColors.ts`, `src/ui/fontSize.ts`,
+//!   `src/ui/highContrast.ts`, `src/i18n/strings.ts`).
+
+pub mod audit;
+pub mod keyvault;
+pub mod settings;
+pub mod validators;

@@ -12,8 +12,16 @@ edition = "2021"
 # di sandbox — registry crates.io ternyata bisa dijangkau cargo):
 # tauri 2.13.0, tauri-build 2.8.0, tauri-runtime 2.13.0.
 
+[workspace]
+# Workspace Tauri (sejak T2): app crate + core crate murni.
+# Core TIDAK bergantung pada tauri supaya `cargo test -p bountyswarm-core`
+# bisa jalan di sandbox (cargo check app crate tetap butuh gdk-sys).
+members = [".", "crates/core"]
+resolver = "2"
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
+bountyswarm-core = { path = "crates/core" }

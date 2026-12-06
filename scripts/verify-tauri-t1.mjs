@@ -7,7 +7,9 @@
  * - package.json punya skrip tauri:dev / tauri:build + @tauri-apps/cli 2.x.
  * - File Electron tidak berubah: `git status --porcelain` hanya boleh
  *   menunjukkan src-tauri/, package.json, package-lock.json,
- *   scripts/verify-tauri-t1.mjs, dan README.md.
+ *   scripts/verify-tauri-t1.mjs, dan README.md — sejak T2, daftar
+ *   ini diperluas dengan scripts/verify-tauri-t2.mjs (file migrasi
+ *   Tauri lain tetap diizinkan; electron/ dan src/ tidak).
  *
  * Catatan jujur: skrip ini TIDAK membuktikan Tauri bisa di-build penuh —
  * `cargo check` adalah gate terpisah (Gate A) dan butuh system deps Linux
@@ -97,7 +99,7 @@ check('npm: @tauri-apps/cli 2.x sebagai devDependency', cliVersion !== null && c
 check('npm: skrip Electron tidak berubah', pkg.scripts?.dev?.includes('concurrently') && pkg.scripts?.dist?.includes('electron-builder --linux') && pkg.scripts?.['dist:win']?.includes('--win'));
 
 // --- 6. Electron tidak berubah ---
-const allowedPrefixes = ['src-tauri/', 'package.json', 'package-lock.json', 'scripts/verify-tauri-t1.mjs', 'README.md'];
+const allowedPrefixes = ['src-tauri/', 'package.json', 'package-lock.json', 'scripts/verify-tauri-t1.mjs', 'scripts/verify-tauri-t2.mjs', 'README.md'];
 let porcelain = '';
 try {
   porcelain = execSync('git status --porcelain', { encoding: 'utf-8', cwd: new URL('../', import.meta.url).pathname });
@@ -110,7 +112,7 @@ const changedPaths = porcelain
   .filter(Boolean)
   .map((l) => l.replace(/^(M|A|D|R|C|U|\?\?)\s+/, '').replace(/.* -> /, ''));
 const outside = changedPaths.filter((p) => !allowedPrefixes.some((a) => p === a || p.startsWith(a)));
-check('git: hanya file T1 yang berubah', outside.length === 0, outside.length > 0 ? `di luar T1: ${outside.join(', ')}` : `${changedPaths.length} path berubah (semua T1)`);
+check('git: hanya file migrasi Tauri yang berubah', outside.length === 0, outside.length > 0 ? `di luar migrasi: ${outside.join(', ')}` : `${changedPaths.length} path berubah (semua migrasi Tauri)`);
 const electronTouched = changedPaths.filter((p) => p.startsWith('electron/') || p.startsWith('src/'));
 check('git: tidak ada file electron/ atau src/ yang berubah', electronTouched.length === 0, electronTouched.join(', '));
 

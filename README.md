@@ -915,6 +915,79 @@ hanya dibutuhkan untuk DMG macOS; `src-tauri/target/` belum masuk
 npm run verify:tauri-t1  # struktur + konfigurasi + Electron tak berubah
 ```
 
+## Migrasi Tauri — T2 (KeyVault + Audit Log + Settings)
+
+**Status: crate core Rust murni selesai — belum ada `#[tauri::command]`
+untuk settings/keyvault (wiring IPC ke frontend jadi fase T3).**
+Electron tetap tidak berubah dan tetap menjadi aplikasi yang berjalan.
+
+Yang ditambahkan:
+- `src-tauri/crates/core/` — package `bountyswarm-core` (edition 2021)
+  sebagai workspace member (`src-tauri/Cargo.toml` kini punya
+  `[workspace]` + app crate bergantung via path). Core TIDAK bergantung
+  pada `tauri` supaya `cargo test` bisa jalan di sandbox (app crate
+  tetap butuh gdk-sys). Modul: `keyvault`, `audit`, `settings`,
+  `validators`. Dependensi: serde + serde_json, chrono, keyring v3
+  (3.6.3), thiserror v2.
+- **KeyVault** — port setia `src/security/keyVault.ts`: 5 provider,
+  trim + panjang 8–512, fail closed tanpa fallback plaintext.
+  **Satu perubahan format:** bukan lagi `safeStorage` + file
+  `keys.enc.json`, melainkan crate `keyring` — tiap provider = satu
+  entri keychain OS (service `id.mybooam.bountyswarm`, username = nama
+  provider). Daftar provider terkonfigurasi dicatat di file metadata
+  `<userData>/keys.json` (hanya nama provider, tanpa secret) supaya
+  `has`/`list` tetap bekerja tanpa membaca plaintext key. **Catatan
+  migrasi: file `keys.enc.json` Electron TIDAK dipakai lagi di Tauri —
+  pengguna memasukkan ulang key sekali di Tauri; tidak ada migrasi
+  otomatis file lama di T2.** Akses keychain dibungkus trait
+  `SecretStore` (`KeyringStore` asli, `MemoryStore` untuk test).
+- **Audit log** — port setia `src/security/auditLog.ts`: enum 52 event
+  (nama persis, `app.start` s.d. `error`), `redact()` rekursif
+  (6 kunci, case-insensitive), append JSONL sinkron ke
+  `<userData>/logs/audit.log` dengan ts ISO 8601 UTC; gagal tulis
+  tidak pernah panic.
+- **Settings** — port setia `electron/settingsStore.ts`: struct
+  `AppSettings` + `load_settings`/`save_settings` dengan semantik
+  toleran yang sama (hilang → default; JSON rusak → error; field tak
+  valid → default per-field; migrasi boolean `highContrast`);
+  `settings.json` mode 0600 di Unix. Semua validator di-port sebagai
+  fungsi pure Rust: `validate_panel_themes`, `validate_accent`
+  (termasuk hex kustom + `lighten_hex`), `validate_font_size`,
+  `validate_high_contrast`, `is_language` — plus helper `resolve_*`,
+  `cycle_panel_theme`, dan palet + rasio WCAG kontras tinggi.
+- `scripts/verify-tauri-t2.mjs` — 46 pemeriksaan (struktur, workspace,
+  `cargo test`, paritas KeyVault/audit/settings/validator, "Electron
+  tidak berubah"). Skrip `verify-tauri-t1` diperbarui: daftar file
+  migrasi yang diizinkan kini mencakup `scripts/verify-tauri-t2.mjs`.
+- `package.json`: skrip baru `verify:tauri-t2`.
+
+Gates T2 (sandbox, 2026-12-06):
+- `cargo test -p bountyswarm-core` — **44 test Rust lulus, 0 gagal**
+  (KeyVault 13, audit 9, settings 10, validator 12): validasi key,
+  alur save/get/has/list/delete + overwrite, metadata rusak, fail
+  closed, redact, format JSONL, roundtrip settings, field tak valid →
+  default, migrasi boolean, mode file 0600.
+- `npm run verify:tauri-t2` — LULUS 46/46.
+- Regresi: `npm test` 331/331, `npm run verify:tauri-t1` 32/32,
+  `npm run build` (Electron) lulus.
+
+**Batasan jujur:**
+- Keychain OS hidup TIDAK teruji di sandbox (tidak ada Secret Service
+  yang jalan): test `KeyringStore` hanya membuktikan `get` untuk entri
+  yang tidak ada menghasilkan `Ok(None)` atau error bertipe backend
+  (bukan panic). Bukti pertama keychain sungguhan bekerja adalah di
+  mesin user (Windows: DPAPI; macOS: Keychain; Linux: Secret Service).
+- App crate tetap tidak bisa `cargo check` di sandbox (gdk-sys, batasan
+  T1) — karena itu belum ada `#[tauri::command]` di T2; command IPC
+  baru ditulis di T3, saat wiring-nya bisa diverifikasi.
+- Satu detail API keyring yang sempat salah: `Entry` di keyring 3.x
+  tidak punya `delete_password()` — yang benar `delete_credential()`.
+
+```bash
+cargo test -p bountyswarm-core   # dari src-tauri/; cargo harus di PATH
+npm run verify:tauri-t2          # struktur + cargo test + paritas + git
+```
+
 ## Keamanan (tidak boleh dilonggarkan)
 
 - `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`
@@ -974,4 +1047,4 @@ yang benar, bukan bug. Jalankan `gnome-keyring-daemon --start` dulu.
 28. **Fase 28:** Mode kontras tinggi ✅ — tri-state (Otomatis/Nyala/Mati, mengikuti OS — lihat Fase 30), WCAG AA ≥ 4.5:1 di varian terang+gelap, ikut file tema (lihat § Fase 28)
 29. **Fase 29:** Ukuran font ✅ — 4 preset (14/16/18/20), seluruh huruf ikut skala via rem, ikut settings + backup + file tema (lihat § Fase 29)
 30. **Fase 30:** Deteksi prefers-contrast OS ✅ — kontras tinggi tri-state (Otomatis/Nyala/Mati), mengikuti pengaturan kontras OS secara live, status efektif tampil di Pengaturan (lihat § Fase 30)
-31. **Migrasi Tauri — T1 scaffold ✅** — `src-tauri/` + CLI 2.13.0 + `tauri_smoke`; Electron tetap yang jalan; `cargo check` belum berjalan di sandbox (system deps tidak bisa diinstal via apt) — lihat § Migrasi Tauri — T1. **T2+ (KeyVault, LLM, tools, MCP, IPC) belum dimulai.**
+31. **Migrasi Tauri — T1 scaffold ✅ + T2 KeyVault/audit/settings ✅** — `src-tauri/` + CLI 2.13.0 + `tauri_smoke`; crate `bountyswarm-core` (44 test Rust lulus) dengan KeyVault via keyring, audit 52 event, settings toleran; Electron tetap yang jalan; `cargo check` app crate belum berjalan di sandbox (system deps tidak bisa diinstal via apt) — lihat § Migrasi Tauri — T1/T2. **T3 (wiring IPC commands) belum dimulai.**

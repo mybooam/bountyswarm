@@ -1,0 +1,12 @@
+[package]
+name = "bountyswarm-core"
+version = "0.1.0"
+edition = "2021"
+description = "BountySwarm core (migrasi Tauri T2): KeyVault (OS keychain), audit log, settings — Rust murni tanpa dependensi tauri supaya `cargo test` bisa jalan di sandbox."
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = "0.4"
+keyring = "3"
+thiserror = "2"
