@@ -1156,6 +1156,99 @@ cargo test -p bountyswarm-core   # dari src-tauri/; cargo harus di PATH
 npm run verify:tauri-t4          # provider + crew + paritas + git
 ```
 
+## Migrasi Tauri — T5 (Executor + Tool Runners)
+
+**Status: Executor + runner nmap/nuclei/sqlmap selesai di
+`bountyswarm-core` — validator/builder/parser persis TS, exec tanpa
+shell, approval-first terbukti lewat test. Satu smoke test nmap
+SUNGGUHAN lulus di sandbox melawan listener lokal. Nuclei/sqlmap
+live TIDAK diuji di sandbox.** Electron tetap tidak berubah dan
+tetap menjadi aplikasi yang berjalan.
+
+Yang ditambahkan:
+- `src-tauri/crates/core/src/tools/` — `mod.rs` (`ToolError {code,
+  params}` membawa kode error persis TS; konstanta timeout
+  120/180/300/600 dtk, maxBuffer 8 MB, rawOutput 8000 karakter),
+  `nmap.rs` (ports default `1-1024`, maks 2048, regex
+  `^\d+(-\d+)?(,\d+(-\d+)?)*$`, builder `-Pn -sT -T4 -p` +
+  `-sV`, parser baris `PORT/PROTO STATE SERVICE`),
+  `nuclei.rs` (template default `http/technologies`, maks 500
+  karakter + larangan `..`, allowlist karakter mencakup path
+  absolut Windows `C:\...` + spasi + `(x86)`, severity enum
+  dinormalisasi lowercase + koma, builder `-jsonl -silent
+  -no-color -duc`, parser JSONL maks 100 temuan),
+  `sqlmap.rs` (URL wajib ≥1 param GET `sqlmap.needsParam`,
+  builder `--batch --level=1 --risk=1 --threads=1 --timeout=10
+  --retries=1 --flush-session`, TANPA `--dump`/`--os-shell`/
+  `--sql-shell`, parser blok `Parameter:` + `Type:` + `Title:`
+  maks 20 temuan), `exec.rs` (runner proses: `Command` TANPA
+  shell, stdin `Stdio::null` — setara /dev/null, WAJIB untuk
+  nuclei v3.11.1 — stdout/stderr di-pipe dan dibaca di thread
+  terpisah, timeout via polling `try_wait` + `kill`, maxBuffer
+  8 MB, exit non-nol + stdout diteruskan, exit non-nol tanpa
+  stdout → Failed dengan stderr 300 karakter, ENOENT →
+  NotFound, `CREATE_NO_WINDOW` di Windows), `runners.rs`
+  (`run_nmap`/`run_nuclei`/`run_sqlmap` sinkron dengan exec yang
+  di-inject; resolusi biner via env `NMAP_BINARY`/
+  `NUCLEI_BINARY`/`SQLMAP_BINARY` atau nama di PATH;
+  `resolve_template_arg` prioritas resmi > bawaan >
+  passthrough; `count_templates`/`get_templates_status`/
+  `update_official_templates` (600 dtk, output 2000 karakter
+  terakhir); output-dir sqlmap per-run di tmp dan SELALU
+  dihapus — sukses maupun gagal).
+- `src-tauri/crates/core/src/agents/executor.rs` —
+  `run_executor_step` + trait sinkron `ExecutorDeps`
+  (`request_approval` + `call_tool` yang di-inject):
+  manual → `skipped` tanpa approval; tool → args default
+  (validasi gagal → `failed` + kode, SEBELUM approval);
+  ditolak/tanpa token → `denied` + `executor.deniedByBoss`
+  dan `call_tool` TIDAK dipanggil; hasil gagal berkode →
+  `failed` + kode itu. Error membawa KODE string, bukan pesan
+  terjemahan (terjemahan di lapisan command, core tanpa i18n).
+  Tool tak dikenal ditolak di deserialisasi enum `ToolName`
+  (fail closed) — cabang `executor.toolUnavailable` TS tidak
+  diperlukan di Rust.
+- `scripts/verify-tauri-t5.mjs` — pemeriksaan: modul
+  tools/executor ada, flag allowlist persis nmap/nuclei/sqlmap,
+  timeout 120/180/300/600 + maxBuffer 8 MB, stdin null, tanpa
+  shell (`sh -c`/`cmd /C`), prioritas resolveTemplateArg,
+  approval-first (manual skipped, denied tidak memanggil tool),
+  tidak ada command Tauri baru, cargo test ≥ 178 + 0 warning,
+  git hanya file T5. Skrip `verify:tauri-t1`/`t2`/`t3`/`t4`
+  diperbarui: allowlist git kini mencakup
+  `scripts/verify-tauri-t5.mjs`.
+- `package.json`: skrip baru `verify:tauri-t5`.
+
+**Batasan jujur:**
+- Nuclei dan sqlmap live TIDAK diuji di sandbox (hanya stub
+  exec + parser) — nuclei/sqlmap sungguhan lambat/flaky di
+  sandbox; bukti live tetap di mesin Bos (Windows).
+- Server MCP sungguhan (`run_nmap`/`run_nuclei`/`run_sqlmap`
+  sebagai tool MCP + approval token) BUKAN T5 — itu T6.
+  `#[tauri::command]` baru tidak ada di T5 (command tetap 5
+  dari T3).
+- nmap di sandbox sempat hilang (VM replacement) — diinstal
+  ulang dari .deb Ubuntu noble langsung (apt update menggantung
+  >3 menit); smoke test memakai nmap 7.94SVN.
+- Satu-satunya kode error baru: `tool.outputTooLarge` (TS tidak
+  punya kode untuk maxBuffer — di sana pesan plain Error).
+  Pemotongan string dihitung per karakter Unicode (TS per
+  UTF-16 code unit — sama untuk teks ASCII biasa).
+
+Gates T5 (sandbox, 2026-12-06):
+- `cargo test -p bountyswarm-core` — **198 test Rust lulus, 0 gagal,
+  0 warning** (138 lama + 60 baru T5: nmap 10, nuclei 11, sqlmap 8,
+  exec 8, runners 13 incl. smoke nmap sungguhan, executor 10).
+- `npm run verify:tauri-t5` — LULUS 45/45 pemeriksaan.
+- Regresi: `npm test` 345/345, `npm run verify:tauri-t1` 32/32,
+  `verify:tauri-t2` 46/46, `verify:tauri-t3` 37/37,
+  `verify:tauri-t4` lulus, `npm run build` (Electron) lulus.
+
+```bash
+cargo test -p bountyswarm-core   # dari src-tauri/; cargo harus di PATH
+npm run verify:tauri-t5          # executor + runners + paritas + git
+```
+
 ## Keamanan (tidak boleh dilonggarkan)
 
 - `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`
@@ -1215,4 +1308,4 @@ yang benar, bukan bug. Jalankan `gnome-keyring-daemon --start` dulu.
 28. **Fase 28:** Mode kontras tinggi ✅ — tri-state (Otomatis/Nyala/Mati, mengikuti OS — lihat Fase 30), WCAG AA ≥ 4.5:1 di varian terang+gelap, ikut file tema (lihat § Fase 28)
 29. **Fase 29:** Ukuran font ✅ — 4 preset (14/16/18/20), seluruh huruf ikut skala via rem, ikut settings + backup + file tema (lihat § Fase 29)
 30. **Fase 30:** Deteksi prefers-contrast OS ✅ — kontras tinggi tri-state (Otomatis/Nyala/Mati), mengikuti pengaturan kontras OS secara live, status efektif tampil di Pengaturan (lihat § Fase 30)
-31. **Migrasi Tauri — T1 scaffold ✅ + T2 KeyVault/audit/settings ✅ + T3 wiring IPC settings/KeyVault ✅ + T4 LLM providers + crew ✅** — `src-tauri/` + CLI 2.13.0 + `tauri_smoke`; crate `bountyswarm-core` (138 test Rust lulus) dengan KeyVault via keyring, audit 52 event, settings toleran, 5 command Rust + bridge frontend `src/tauri/bridge.ts` (Electron↔Tauri), provider LLM (ureq rustls, tanpa OpenSSL) + Planner/Analyst/Reporter; Executor ditunda ke T5; Electron tetap yang jalan; `cargo check` app crate belum berjalan di sandbox (system deps tidak bisa diinstal via apt) — lihat § Migrasi Tauri — T1/T2/T3/T4. **T5 (tool runners + Executor) belum dimulai.**
+31. **Migrasi Tauri — T1 scaffold ✅ + T2 KeyVault/audit/settings ✅ + T3 wiring IPC settings/KeyVault ✅ + T4 LLM providers + crew ✅ + T5 Executor + tool runners ✅** — `src-tauri/` + CLI 2.13.0 + `tauri_smoke`; crate `bountyswarm-core` (198 test Rust lulus) dengan KeyVault via keyring, audit 52 event, settings toleran, 5 command Rust + bridge frontend `src/tauri/bridge.ts` (Electron↔Tauri), provider LLM (ureq rustls, tanpa OpenSSL) + Planner/Analyst/Reporter + Executor approval-first + runner nmap/nuclei/sqlmap (smoke nmap sungguhan lulus di sandbox; nuclei/sqlmap live belum diuji); Electron tetap yang jalan; `cargo check` app crate belum berjalan di sandbox (system deps tidak bisa diinstal via apt) — lihat § Migrasi Tauri — T1/T2/T3/T4/T5. **T6 (server MCP sungguhan) belum dimulai.**

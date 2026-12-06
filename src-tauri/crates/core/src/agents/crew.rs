@@ -1,9 +1,7 @@
 //! Crew — port `src/agents/crew.ts` (Planner / Analyst / Reporter).
 //!
-//! Executor TIDAK di-port di T4 (T5: tool runners). Prompt builder,
-//! parser, dan fallback lokal disalin setia dari TS; pemotongan string
-//! memakai karakter Unicode (TS memakai UTF-16 code unit — sama untuk
-//! semua teks ASCII biasa).
+//! Executor di-port di T5 sebagai modul sendiri (`agents::executor`)
+//! karena ia bergantung pada tool runners, bukan pada LLM.
 
 use std::sync::LazyLock;
 

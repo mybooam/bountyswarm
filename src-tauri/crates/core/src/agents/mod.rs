@@ -5,6 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 pub mod crew;
+pub mod executor;
 pub mod team;
 
 /// Nama tool — sama dengan `PlanStep['tool']` di preload.ts.
