@@ -8,6 +8,7 @@
  *   → baca kembali → CSV hasil bundel punya header + 3 baris.
  */
 import { readFileSync, rmSync, mkdtempSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { build } from 'esbuild';
@@ -20,7 +21,7 @@ await build({
   outfile: bundlePath,
   logLevel: 'silent',
 });
-const { auditLogToCsv, auditLogToJsonl, auditLogFilename, auditLogInfo } = await import(bundlePath);
+const { auditLogToCsv, auditLogToJsonl, auditLogFilename, auditLogInfo } = await import(pathToFileURL(bundlePath).href);
 rmSync(bundlePath, { force: true });
 
 let failures = 0;

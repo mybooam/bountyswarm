@@ -7,6 +7,7 @@
  *   ID (Fase 14 diperluas) — diperiksa struktural di main.ts.
  */
 import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { build } from 'esbuild';
@@ -19,7 +20,7 @@ await build({
   outfile: bundlePath,
   logLevel: 'silent',
 });
-const { filterHistory, historyPrograms, EMPTY_FILTERS } = await import(bundlePath);
+const { filterHistory, historyPrograms, EMPTY_FILTERS } = await import(pathToFileURL(bundlePath).href);
 import { rmSync } from 'node:fs';
 rmSync(bundlePath, { force: true });
 

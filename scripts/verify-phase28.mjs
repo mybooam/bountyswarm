@@ -12,6 +12,7 @@
  *   kunci i18n.
  */
 import { readFileSync, rmSync, mkdtempSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { build } from 'esbuild';
@@ -27,7 +28,7 @@ function check(name, ok, detail = '') {
 
 const hcBundle = join(tmpdir(), `bountyswarm-v28-hc-${process.pid}.mjs`);
 await build({ entryPoints: ['src/ui/highContrast.ts'], bundle: true, format: 'esm', outfile: hcBundle, logLevel: 'silent' });
-const { HIGH_CONTRAST_LIGHT, HIGH_CONTRAST_DARK, contrastRatio, meetsWcagAa } = await import(hcBundle);
+const { HIGH_CONTRAST_LIGHT, HIGH_CONTRAST_DARK, contrastRatio, meetsWcagAa } = await import(pathToFileURL(hcBundle).href);
 rmSync(hcBundle, { force: true });
 
 // 1) Rasio kontras WCAG AA untuk kedua varian.
@@ -82,7 +83,7 @@ try {
 // 4) File tema membawa highContrast.
 const tfBundle = join(tmpdir(), `bountyswarm-v28-theme-${process.pid}.mjs`);
 await build({ entryPoints: ['src/theme/themeFile.ts'], bundle: true, format: 'esm', outfile: tfBundle, logLevel: 'silent' });
-const { buildThemeFile, validateThemeFile } = await import(tfBundle);
+const { buildThemeFile, validateThemeFile } = await import(pathToFileURL(tfBundle).href);
 rmSync(tfBundle, { force: true });
 const built = buildThemeFile({ theme: 'dark', accent: { kind: 'preset', preset: 'teal' }, panelThemes: {}, highContrast: 'on' });
 const rt = validateThemeFile(JSON.parse(JSON.stringify(built)));
@@ -104,7 +105,7 @@ check('UI: changeHighContrast + radio 3 pilihan + status efektif', appTsx.includ
 check('UI: label + status lewat kamus i18n', appTsx.includes("tr('settings.highContrastTitle')") && appTsx.includes("tr(hcStatusKey)"));
 const i18nBundle = join(tmpdir(), `bountyswarm-v28-i18n-${process.pid}.mjs`);
 await build({ entryPoints: ['src/i18n/strings.ts'], bundle: true, format: 'esm', outfile: i18nBundle, logLevel: 'silent' });
-const { STRINGS } = await import(i18nBundle);
+const { STRINGS } = await import(pathToFileURL(i18nBundle).href);
 rmSync(i18nBundle, { force: true });
 check('i18n: kunci highContrast lengkap ID+EN', ['settings.highContrastTitle', 'settings.highContrastAuto', 'settings.highContrastOn', 'settings.highContrastOff', 'settings.highContrastStatusActiveAuto', 'settings.highContrastStatusActiveOn', 'settings.highContrastStatusOff'].every((k) => STRINGS.id[k] && STRINGS.en[k]));
 

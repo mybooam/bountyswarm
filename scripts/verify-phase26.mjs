@@ -12,6 +12,7 @@
  *   di bagian Tampilan, label lewat kamus i18n.
  */
 import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { build } from 'esbuild';
@@ -24,7 +25,7 @@ await build({
   outfile: bundlePath,
   logLevel: 'silent',
 });
-const { ACCENT_PRESETS, DEFAULT_ACCENT, isDefaultAccent, lightenHex, resolveAccent, validateAccent } = await import(bundlePath);
+const { ACCENT_PRESETS, DEFAULT_ACCENT, isDefaultAccent, lightenHex, resolveAccent, validateAccent } = await import(pathToFileURL(bundlePath).href);
 rmSync(bundlePath, { force: true });
 
 let failures = 0;
@@ -76,7 +77,7 @@ check('UI: label aksen lewat kamus i18n', appTsx.includes("tr('settings.accentTi
 const { STRINGS } = await import('../dist-electron/electron/settingsStore.js').then(async () => {
   const b = join(tmpdir(), `bountyswarm-v26-i18n-${process.pid}.mjs`);
   await build({ entryPoints: ['src/i18n/strings.ts'], bundle: true, format: 'esm', outfile: b, logLevel: 'silent' });
-  const m = await import(b);
+  const m = await import(pathToFileURL(b).href);
   rmSync(b, { force: true });
   return m;
 });

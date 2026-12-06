@@ -12,6 +12,7 @@
  *   group + effect; kunci i18n ID+EN.
  */
 import { readFileSync, rmSync, mkdtempSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { build } from 'esbuild';
@@ -24,7 +25,7 @@ await build({
   outfile: bundlePath,
   logLevel: 'silent',
 });
-const { FONT_SIZE_CHOICES, FONT_SIZE_LABEL_KEYS, resolveFontSize, validateFontSize } = await import(bundlePath);
+const { FONT_SIZE_CHOICES, FONT_SIZE_LABEL_KEYS, resolveFontSize, validateFontSize } = await import(pathToFileURL(bundlePath).href);
 rmSync(bundlePath, { force: true });
 
 let failures = 0;
@@ -58,7 +59,7 @@ rmSync(dir, { recursive: true, force: true });
 
 const tfBundle = join(tmpdir(), `bountyswarm-v29-theme-${process.pid}.mjs`);
 await build({ entryPoints: ['src/theme/themeFile.ts'], bundle: true, format: 'esm', outfile: tfBundle, logLevel: 'silent' });
-const { buildThemeFile, validateThemeFile } = await import(tfBundle);
+const { buildThemeFile, validateThemeFile } = await import(pathToFileURL(tfBundle).href);
 rmSync(tfBundle, { force: true });
 const built = buildThemeFile({ theme: 'dark', accent: { kind: 'preset', preset: 'blue' }, panelThemes: {}, fontSize: 'xlarge' });
 check('themeFile: membawa fontSize xlarge', built.theme.fontSize === 'xlarge');

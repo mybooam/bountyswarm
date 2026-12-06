@@ -8,6 +8,7 @@
  *   roundtrip pilihan tema + App menerapkan dataset.theme.
  */
 import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { build } from 'esbuild';
@@ -21,7 +22,7 @@ await build({
   outfile: bundlePath,
   logLevel: 'silent',
 });
-const { computeStats } = await import(bundlePath);
+const { computeStats } = await import(pathToFileURL(bundlePath).href);
 rmSync(bundlePath, { force: true });
 
 let failures = 0;

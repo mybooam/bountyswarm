@@ -13,6 +13,7 @@
  * - validateBackupFile menerjemahkan daftar error sesuai lang.
  */
 import { readFileSync, readdirSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -25,7 +26,7 @@ await build({
   outfile: bundlePath,
   logLevel: 'silent',
 });
-const { ERROR_STRINGS, errorMessage, translateIpcError, CodedError } = await import(bundlePath);
+const { ERROR_STRINGS, errorMessage, translateIpcError, CodedError } = await import(pathToFileURL(bundlePath).href);
 const { rmSync } = await import('node:fs');
 rmSync(bundlePath, { force: true });
 
@@ -104,7 +105,7 @@ await build({
   outfile: backupBundle,
   logLevel: 'silent',
 });
-const { validateBackupFile } = await import(backupBundle);
+const { validateBackupFile } = await import(pathToFileURL(backupBundle).href);
 rmSync(backupBundle, { force: true });
 {
   const bad = { app: 'X', version: 99, exportedAt: 'x', scope: null, scans: null, schedules: null, settings: null, auditLog: null };

@@ -9,6 +9,7 @@
  * - Katalog error: kode theme.* ada di ID + EN (errors.ts).
  */
 import { readFileSync, rmSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { build } from 'esbuild';
@@ -21,7 +22,7 @@ await build({
   outfile: bundlePath,
   logLevel: 'silent',
 });
-const { THEME_FILE_VERSION, buildThemeFile, themeFilename, validateThemeFile } = await import(bundlePath);
+const { THEME_FILE_VERSION, buildThemeFile, themeFilename, validateThemeFile } = await import(pathToFileURL(bundlePath).href);
 rmSync(bundlePath, { force: true });
 
 let failures = 0;
@@ -54,7 +55,7 @@ check('filename: bountyswarm-theme-YYYY-MM-DD.json', themeFilename(new Date('202
 // 2) Katalog error theme.* lengkap ID+EN.
 const errBundle = join(tmpdir(), `bountyswarm-v27-errors-${process.pid}.mjs`);
 await build({ entryPoints: ['src/i18n/errors.ts'], bundle: true, format: 'esm', outfile: errBundle, logLevel: 'silent' });
-const { ERROR_STRINGS } = await import(errBundle);
+const { ERROR_STRINGS } = await import(pathToFileURL(errBundle).href);
 rmSync(errBundle, { force: true });
 const themeCodes = ['theme.notObject', 'theme.wrongApp', 'theme.wrongKind', 'theme.unsupportedVersion', 'theme.invalidExportedAt', 'theme.invalidTheme', 'theme.invalidAccent', 'theme.invalidPanelThemes', 'theme.invalidJson'];
 check('errors: 9 kode theme.* lengkap ID+EN', themeCodes.every((c) => ERROR_STRINGS.id[c] && ERROR_STRINGS.en[c]));
@@ -76,7 +77,7 @@ check('UI: impor terapkan settings langsung', appTsx.includes('if (res.settings)
 // 4) Kamus i18n: kunci themeFile ada di ID + EN.
 const i18nBundle = join(tmpdir(), `bountyswarm-v27-i18n-${process.pid}.mjs`);
 await build({ entryPoints: ['src/i18n/strings.ts'], bundle: true, format: 'esm', outfile: i18nBundle, logLevel: 'silent' });
-const { STRINGS } = await import(i18nBundle);
+const { STRINGS } = await import(pathToFileURL(i18nBundle).href);
 rmSync(i18nBundle, { force: true });
 const themeKeys = ['settings.themeFileTitle', 'settings.themeFileHint', 'settings.themeFileExport', 'settings.themeFileImport', 'settings.themeFileExporting', 'settings.themeFileSelecting', 'settings.themeFileExported', 'settings.themeFileImported', 'settings.themeFileImportFailed', 'dialog.exportTheme', 'dialog.importTheme', 'error.exportTheme', 'error.importTheme'];
 check('i18n: kunci themeFile lengkap ID+EN', themeKeys.every((k) => STRINGS.id[k] && STRINGS.en[k]), `${themeKeys.length} kunci`);

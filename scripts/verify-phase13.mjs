@@ -7,6 +7,7 @@
  *   kotak perintah, overlay bantuan, guard saat modal persetujuan).
  */
 import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { build } from 'esbuild';
@@ -19,7 +20,7 @@ await build({
   outfile: bundlePath,
   logLevel: 'silent',
 });
-const { matchShortcut, formatShortcutLabel, SHORTCUTS } = await import(bundlePath);
+const { matchShortcut, formatShortcutLabel, SHORTCUTS } = await import(pathToFileURL(bundlePath).href);
 rmSync(bundlePath, { force: true });
 
 let failures = 0;

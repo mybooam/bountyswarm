@@ -9,6 +9,7 @@
  * - Kunci i18n baru lengkap ID+EN.
  */
 import { readFileSync, rmSync, mkdtempSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { build } from 'esbuild';
@@ -25,7 +26,7 @@ function check(name, ok, detail = '') {
 async function bundle(entry) {
   const out = join(tmpdir(), `bountyswarm-v30-${entry.replace(/[^a-z0-9]/gi, '-')}-${process.pid}.mjs`);
   await build({ entryPoints: [entry], bundle: true, format: 'esm', outfile: out, logLevel: 'silent' });
-  const mod = await import(out);
+  const mod = await import(pathToFileURL(out).href);
   rmSync(out, { force: true });
   return mod;
 }

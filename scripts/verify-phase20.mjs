@@ -10,6 +10,7 @@
  *   yang diharapkan saat ini.
  */
 import { readFileSync, rmSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { build } from 'esbuild';
@@ -22,7 +23,7 @@ await build({
   outfile: bundlePath,
   logLevel: 'silent',
 });
-const { applyUpdateEvent, formatUpdateStatus, initialUpdateState } = await import(bundlePath);
+const { applyUpdateEvent, formatUpdateStatus, initialUpdateState } = await import(pathToFileURL(bundlePath).href);
 rmSync(bundlePath, { force: true });
 
 let failures = 0;

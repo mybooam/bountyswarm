@@ -8,6 +8,7 @@
  * - CSS .modal.detail + .detail-evidence.
  */
 import { readFileSync, rmSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { build } from 'esbuild';
@@ -20,7 +21,7 @@ await build({
   outfile: bundlePath,
   logLevel: 'silent',
 });
-const { formatFindingCopy } = await import(bundlePath);
+const { formatFindingCopy } = await import(pathToFileURL(bundlePath).href);
 rmSync(bundlePath, { force: true });
 
 let failures = 0;

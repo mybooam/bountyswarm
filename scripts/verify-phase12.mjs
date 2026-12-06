@@ -7,6 +7,7 @@
  *   tidak ada IPC baru; jalurnya sudah terverifikasi di Fase 9.
  */
 import { mkdtempSync, rmSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { build } from 'esbuild';
@@ -19,7 +20,7 @@ await build({
   outfile: bundlePath,
   logLevel: 'silent',
 });
-const { computeWeeklySummary, weeklySummaryMarkdown } = await import(bundlePath);
+const { computeWeeklySummary, weeklySummaryMarkdown } = await import(pathToFileURL(bundlePath).href);
 rmSync(bundlePath, { force: true });
 
 let failures = 0;
