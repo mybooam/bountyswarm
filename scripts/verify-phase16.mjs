@@ -5,6 +5,9 @@
  *   focusMode false + roundtrip simpan/muat di direktori temp.
  * - Struktural di App.tsx: tombol header + bar mode fokus + Esc keluar +
  *   5 panel sekunder dibungkus kondisional + pintasan di shortcuts.ts.
+ * - Sejak Fase 24 judul UI lewat kamus i18n (tr('…')) — skrip ini memeriksa
+ *   kunci tr() di App.tsx + nilai Indonesianya di src/i18n/strings.ts,
+ *   bukan literal di App.tsx (pola yang sama dipakai verify-phase19).
  */
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -28,17 +31,28 @@ check('settings: simpan focusMode true', saved.focusMode === true);
 check('settings: muat kembali focusMode true', (await loadSettings(dir)).focusMode === true);
 
 const appTsx = readFileSync(new URL('../src/ui/App.tsx', import.meta.url), 'utf-8');
-check('UI: tombol header Mode Fokus', appTsx.includes('Mode Fokus') && appTsx.includes('toggleFocusMode'));
-check('UI: bar mode fokus saat aktif', appTsx.includes('Mode Fokus aktif'));
+const stringsTs = readFileSync(new URL('../src/i18n/strings.ts', import.meta.url), 'utf-8');
+check('UI: tombol header Mode Fokus (kamus i18n)', appTsx.includes("tr('header.focusEnter')") && appTsx.includes("tr('header.focusExit')") && appTsx.includes('toggleFocusMode') && stringsTs.includes("'header.focusEnter': 'Mode Fokus'"));
+check('UI: bar mode fokus saat aktif (kamus i18n)', appTsx.includes("tr('focus.title')") && stringsTs.includes("'focus.title': 'Mode Fokus aktif'"));
 check('UI: Esc keluar dari mode fokus', appTsx.includes("e.key === 'Escape' && settings.focusMode"));
-const hidden = ['Riwayat Scan', 'Statistik Temuan', 'Ringkasan Mingguan', 'Jadwal Scan Berkala', 'Pengaturan — API Key'];
-const wrapped = hidden.every((h) => {
-  const idx = appTsx.indexOf(`<h2>${h}</h2>`);
+const hidden = [
+  ['history.title', 'Riwayat Scan'],
+  ['stats.title', 'Statistik Temuan'],
+  ['weekly.title', 'Ringkasan Mingguan'],
+  ['schedules.title', 'Jadwal Scan Berkala'],
+  ['settings.title', 'Pengaturan — API Key'],
+];
+const wrapped = hidden.every(([key, idText]) => {
+  const idx = appTsx.indexOf(`<h2>{tr('${key}')}</h2>`);
   if (idx === -1) return false;
-  return appTsx.lastIndexOf('!settings.focusMode && (', idx) > appTsx.lastIndexOf('</section>', idx - 1) || appTsx.slice(Math.max(0, idx - 120), idx).includes('!settings.focusMode && (');
+  return appTsx.slice(Math.max(0, idx - 300), idx).includes('!settings.focusMode && (') && stringsTs.includes(`'${key}': '${idText}'`);
 });
-check('UI: 5 panel sekunder dibungkus kondisional focusMode', wrapped, hidden.join(' | '));
-check('UI: Dasbor Perintah + Kotak Masuk tetap di luar kondisional', appTsx.includes('<h2>Dasbor Perintah</h2>') && !appTsx.slice(0, appTsx.indexOf('<h2>Dasbor Perintah</h2>')).includes('!settings.focusMode && ('));
+check('UI: 5 panel sekunder dibungkus kondisional focusMode', wrapped, hidden.map(([, t]) => t).join(' | '));
+const outsideConditional = (key) => {
+  const idx = appTsx.indexOf(`<h2>{tr('${key}')}</h2>`);
+  return idx !== -1 && !appTsx.slice(Math.max(0, idx - 300), idx).includes('!settings.focusMode && (');
+};
+check('UI: Dasbor Perintah + Kotak Masuk tetap di luar kondisional', outsideConditional('dashboard.title') && outsideConditional('team.title'));
 const shortcutsTs = readFileSync(new URL('../src/ui/shortcuts.ts', import.meta.url), 'utf-8');
 check('pintasan: toggle-focus Ctrl/⌘+Shift+F terdaftar', shortcutsTs.includes('toggle-focus') && shortcutsTs.includes("key: 'f'"));
 
