@@ -42,6 +42,14 @@
  *    `state2 = Arc::clone(&state)`), nilai asli tetap untuk pemakaian
  *    sesudahnya. Persis saran compiler.
  *
+ * Gelombang ketiga (re-run berikut — borrowck berjalan lapis demi lapis
+ * karena tiap perbaikan membuka pemeriksaan fungsi berikutnya):
+ * 8. E0505 — cannot move out of `handle` di `main.rs:56`:
+ *    `handle.notification()` meminjam handle, sedangkan closure
+ *    `on_action` memindahkan handle yang sama ke dalamnya. Perbaikan:
+ *    `handle.clone().notification().on_action(...)` (persis saran
+ *    compiler; AppHandle berbasis Arc, clone murah).
+ *
  * Batasan jujur (seperti T1–T8): app crate TIDAK BISA di-`cargo check`
  * di sandbox (gdk-sys). Script ini memeriksa perbaikan secara
  * struktural + gate yang BISA jalan di sandbox; pembuktian nyata
@@ -234,6 +242,13 @@ check('12 borrow: run_full_scan meng-clone Arc state untuk closure (state2)',
   pipeCmds.includes('let state2 = Arc::clone(&state);')
   && pipeCmds.includes('run_full_scan_blocking(&app2, &state2,')
   && pipeCmds.includes('notify_scan_completed(\n        &app,\n        &state,'));
+
+// --- 13. E0505: notification() pada clone handle (gelombang ketiga) ---
+check('13 borrow: klik notifikasi memakai handle.clone().notification().on_action',
+  mainRs.includes('handle.clone().notification().on_action(move |_|')
+  && !mainRs.includes('let _ = handle.notification().on_action'));
+check('13 borrow: closure on_action tetap memakai handle asli + set_focus()',
+  mainRs.includes('handle.get_webview_window("main")') && mainRs.includes('window.set_focus()'));
 
 if (failures > 0) {
   console.error(`\n${failures} pemeriksaan Tauri T9fix GAGAL.`);

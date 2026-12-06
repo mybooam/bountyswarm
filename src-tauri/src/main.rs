@@ -53,7 +53,11 @@ fn main() {
             // melaporkan tap lewat `Notification::on_action`).
             {
                 let handle = app.handle().clone();
-                let _ = handle.notification().on_action(move |_| {
+                // `notification()` meminjam handle, sedangkan closure
+                // `on_action` memindahkan handle ke dalamnya (E0505) —
+                // jadi notification() dipanggil pada clone-nya (AppHandle
+                // berbasis Arc, clone murah), handle asli masuk closure.
+                let _ = handle.clone().notification().on_action(move |_| {
                     if let Some(window) = handle.get_webview_window("main") {
                         let _ = window.unminimize();
                         let _ = window.set_focus();
