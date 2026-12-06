@@ -52,7 +52,12 @@ export function validateNucleiArgs(input: unknown): NucleiArgs {
   const tpl = typeof templates === 'string' && templates.trim() ? templates.trim() : DEFAULT_NUCLEI_TEMPLATES;
   if (tpl.length > 500) throw new CodedError('nuclei.templatesTooLong');
   if (tpl.includes('..')) throw new CodedError('nuclei.noDotDot');
-  if (!/^[A-Za-z0-9/_,.\-]+$/.test(tpl)) {
+  // Allowlist karakter: ID template (http/technologies, a,b) + path
+  // absolut Unix (/tmp/x.yaml) + path absolut Windows (C:\..., spasi
+  // dan (x86) di nama folder). Runner memakai execFile TANPA shell,
+  // jadi nilai -t adalah satu argv utuh — ; & | $ ` " ' < > * ? #
+  // tetap ditolak; traversal '..' dicegah di atas.
+  if (!/^[A-Za-z0-9/_,.\-:\\() ]+$/.test(tpl)) {
     throw new CodedError('nuclei.invalidTemplateChars');
   }
   let sev: string | undefined;

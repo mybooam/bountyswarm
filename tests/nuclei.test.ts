@@ -37,7 +37,31 @@ describe('nuclei args', () => {
     expect(() => validateNucleiArgs({ targetUrl: 'http://user:pass@localhost' })).toThrow(/kredensial/);
     expect(() => validateNucleiArgs({ targetUrl: 'http://localhost', templates: '../etc/passwd' })).toThrow(/\.\./);
     expect(() => validateNucleiArgs({ targetUrl: 'http://localhost', templates: 'x; rm -rf /' })).toThrow(/hanya boleh berisi/);
+    expect(() => validateNucleiArgs({ targetUrl: 'http://localhost', templates: '$(whoami)' })).toThrow(/hanya boleh berisi/);
+    expect(() => validateNucleiArgs({ targetUrl: 'http://localhost', templates: 'a|b' })).toThrow(/hanya boleh berisi/);
+    expect(() => validateNucleiArgs({ targetUrl: 'http://localhost', templates: 'a`id`' })).toThrow(/hanya boleh berisi/);
     expect(() => validateNucleiArgs({ targetUrl: 'http://localhost', severity: 'ultra' })).toThrow(/severity tidak dikenal/);
+  });
+
+  it('accepts Windows absolute template paths (drive colon, backslash, spaces, parens)', () => {
+    expect(
+      validateNucleiArgs({
+        targetUrl: 'http://localhost:8080',
+        templates: 'C:\\Users\\ASUS\\AppData\\Local\\Temp\\bountyswarm-verify-template.yaml',
+      }).templates,
+    ).toBe('C:\\Users\\ASUS\\AppData\\Local\\Temp\\bountyswarm-verify-template.yaml');
+    expect(
+      validateNucleiArgs({
+        targetUrl: 'http://localhost:8080',
+        templates: 'D:\\Dev\\Bug Bounty\\templates\\custom.yaml',
+      }).templates,
+    ).toBe('D:\\Dev\\Bug Bounty\\templates\\custom.yaml');
+    expect(
+      validateNucleiArgs({
+        targetUrl: 'http://localhost:8080',
+        templates: 'C:\\Program Files (x86)\\Nuclei\\templates\\test.yaml',
+      }).templates,
+    ).toBe('C:\\Program Files (x86)\\Nuclei\\templates\\test.yaml');
   });
 
   it('builds a fixed allowlist of flags', () => {
