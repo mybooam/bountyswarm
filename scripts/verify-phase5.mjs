@@ -16,6 +16,8 @@ import { createRequire } from 'node:module';
 import net from 'node:net';
 import http from 'node:http';
 import { writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { startStubOllama } from './stub-ollama.mjs';
 
 process.env.OLLAMA_BASE_URL = 'http://127.0.0.1:11435';
@@ -34,7 +36,7 @@ const BEARER = 'verify-phase5-bearer';
 const NMAP_PORT = 999;
 const HTTP_PORT = 18080;
 const H1_PORT = 18081;
-const TEMPLATE_PATH = '/tmp/bountyswarm-verify-template.yaml';
+const TEMPLATE_PATH = join(tmpdir(), 'bountyswarm-verify-template.yaml');
 const failures = [];
 const check = (name, cond, extra = '') => {
   console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${extra ? ` — ${extra}` : ''}`);
