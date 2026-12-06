@@ -1,0 +1,908 @@
+# BountySwarm — Local Bug Bounty Command Center
+
+Desktop lokal (Electron + TypeScript) untuk Bos yang memberi perintah tingkat
+tinggi ke tim 4 agen AI (Planner, Executor, Analyst, Reporter).
+
+> **Fase 30 — Deteksi prefers-contrast OS (selesai).** Mode
+> kontras tinggi kini tri-state: Otomatis mengikuti pengaturan
+> kontras OS, atau dipaksa Nyala/Mati; status efektif tampil di
+> Pengaturan.
+
+## Struktur
+
+```
+bountyswarm/
+├── electron/
+│   ├── main.ts          # BrowserWindow hardened, IPC, audit log
+│   ├── preload.ts       # contextBridge — SATU-SATUNYA jembatan ke renderer
+│   └── mcp/server.ts    # MCP JSON-RPC (127.0.0.1 + Bearer + approvalToken)
+├── src/
+│   ├── agents/team.ts   # Definisi 4 agen + Planner lokal Fase 1
+│   ├── agents/crew.ts   # Crew native TS: Planner (Fase 2) + Executor (Fase 3)
+│   ├── llm/router.ts    # Router Free-Tier-First + fallback (diuji unit)
+│   ├── llm/providers/   # gemini / deepseek / ollama / claude (stub Fase 2+)
+│   ├── security/
+│   │   ├── keyVault.ts  # safeStorage, MAIN PROCESS ONLY
+│   │   ├── auditLog.ts  # <userData>/logs/audit.log (JSON lines)
+│   │   └── validate.ts  # Validasi input IPC
+│   ├── tools/           # nmap: validasi + parsing (pure); nuclei / sqlmap stub Fase 5
+│   └── ui/              # React + Vite: Dasbor Perintah, Status Tim, Inbox, Pengaturan
+├── electron/mcp/        # approvals.ts, nmap.ts (runner), client.ts
+├── tests/               # Vitest: router, planner, ollama, crew, nmap, approvals, mcp-server, executor
+├── package.json
+└── tsconfig.json / tsconfig.electron.json
+```
+
+## Fase 2 — Planner + Ollama lokal
+
+**Keputusan CrewAI:** CrewAI adalah library Python — membawanya ke Electron
+berarti membundel runtime Python ke aplikasi desktop, untuk satu agen yang
+alurnya masih sekuensial. Sebagai gantinya ada `src/agents/crew.ts`: crew
+native TypeScript dengan semantik yang sama (role/goal/backstory per agen,
+proses sequential, task = prompt → LLM → parse + validasi → serahkan ke agen
+berikutnya). LangGraph.js baru dipertimbangkan di Fase 4 kalau handoff
+antar-agen menjadi kompleks.
+
+**Pasang Ollama di mesin Bos (bukan di sandbox — Ollama belum terpasang di sini):**
+
+```bash
+curl -fsSL https://ollama.com/install.sh | sh
+ollama serve
+ollama pull llama3.1:8b   # model default; ganti via env OLLAMA_MODEL
+```
+
+Lalu jalankan `npm run dev` — Dasbor Perintah menampilkan status Ollama
+(terhubung / tidak berjalan + model terpasang). Kirim perintah, misal
+"Pindai example.com untuk XSS dan SQLi" — rencana yang kembali diberi label
+**dibuat Ollama** atau **template lokal** (kalau Ollama tidak bisa dipakai,
+beserta alasannya). Semua langkah tool tetap `requiresApproval: true` —
+dipaksa di kode `parsePlanJson`, bukan mengandalkan LLM.
+
+**Verifikasi tanpa model sungguhan** (yang dipakai di sandbox ini):
+
+```bash
+npm run build
+npm run verify:phase2   # stub Ollama di 127.0.0.1:11434 + alur provider -> router -> crew
+```
+
+Env yang dikenal: `OLLAMA_MODEL` (default `llama3.1:8b`),
+`OLLAMA_BASE_URL` (default `http://127.0.0.1:11434`).
+
+## Fase 3 — MCP server + `run_nmap` + persetujuan Bos
+
+**Alur:** Bos menekan **Jalankan** pada langkah `nmap` → Executor meminta
+persetujuan → dialog muncul di UI (tool, target, port, -sV) → Bos menekan
+**Setujui** → main menerbitkan approvalToken sekali pakai (terikat pada
+tool+target+args, 10 menit) → Executor memanggil `tools/call` lewat MCP
+(Bearer token per-launch + approvalToken) → server memverifikasi keduanya
+**sebelum** menjalankan apa pun → `nmap` berjalan via `execFile` (tanpa
+shell, flag dari allowlist) → hasil (port terbuka) kembali ke UI. Ditolak /
+timeout 5 menit / token bekas → tool TIDAK berjalan.
+
+**Tentang `electron-mcp-bridge`:** paket itu tidak ditemukan sebagai library
+yang terverifikasi, jadi server MCP ditulis langsung di atas `node:http`
+(JSON-RPC 2.0: `initialize`, `tools/list`, `tools/call`) — ~150 baris dan
+diuji unit. Executor berbicara lewat protokol MCP, bukan pemanggilan fungsi
+langsung.
+
+**Nmap:** butuh biner `nmap` di mesin (`sudo apt install nmap` /
+`brew install nmap`). Dipakai `-sT` (connect scan, tanpa raw socket) +
+`-Pn` + `-T4`, port default `1-1024` (maks 2048 per pemindaian), `-sV`
+opsional. Target harus lolos `isAllowedTarget`.
+
+**Verifikasi (nmap + MCP sungguhan, port terbuka sungguhan):**
+
+```bash
+npm run build
+npm run verify:phase3   # listener TCP di 127.0.0.1:18099 + tools/call via MCP
+```
+
+## Fase 4 — 4 agen lengkap + Router LLM dengan fallback
+
+**Alur penuh:** `Jalankan Rencana Lengkap` → Executor menjalankan tiap
+langkah tool (masing-masing minta persetujuan Bos) → Analyst memverifikasi
+temuan dari output tool (hanya port terbuka berbukti yang jadi temuan;
+tanpa data versi, tidak ada klaim CVE) → Reporter menulis draf laporan
+format HackerOne ke Kotak Masuk (bisa diedit, lalu **Setujui & Kirim** —
+Fase 4 masih simulasi pengiriman, tercatat di audit log).
+
+**Router fallback (nyata, bukan sekadar desain):** tiap agen punya urutan
+provider dari `TEAM.modelPriority` (`src/llm/agentModels.ts`): Planner
+Gemini → Ollama, Analyst DeepSeek → Ollama, Reporter Claude → Gemini →
+Ollama. Provider Gemini/DeepSeek/Claude kini sungguhan (fetch REST, tanpa
+SDK baru) dan butuh key dari Pengaturan; tanpa key / rate limit / error,
+router otomatis mencoba cadangan berikutnya. Kalau semua LLM gagal,
+Analyst memakai aturan lokal (port database terekspos = high, dsb. dengan
+confidence low + catatan verifikasi manual) dan Reporter memakai template
+Markdown — pipeline tetap menghasilkan draf.
+
+```bash
+npm run build
+npm run verify:phase4   # pipeline penuh: stub LLM + MCP + nmap sungguhan
+```
+
+## Fase 5 — Nuclei + SQLMap + HackerOne
+
+**Tiga tool ofensif, satu pintu persetujuan.** MCP kini menyediakan
+`run_nmap`, `run_nuclei`, dan `run_sqlmap` (daftar tool terverifikasi
+saat aplikasi start). Executor menjalankan ketiganya dengan pola yang
+sama: validasi argumen → dialog persetujuan Bos → approvalToken sekali
+pakai yang terikat tool+target+args → runner `spawn` (stdin ditutup —
+Nuclei menunggu stdin terbuka selamanya kalau tidak ditutup).
+
+- **Nuclei** (`src/tools/nuclei.ts`, `electron/mcp/nuclei.ts`): target
+  URL http(s), template dari ID bawaan (`http/technologies`, default)
+  atau path `.yaml` absolut — template dibawa lewat `PlanStep.templates`,
+  jadi rencana bisa memakai template kustom. Output JSONL di-parse jadi
+  temuan terstruktur (template-id, severity, matched-at). Timeout 180 dtk.
+- **SQLMap** (`src/tools/sqlmap.ts`, `electron/mcp/sqlmap.ts`): hanya
+  parameter GET, level/risk dikunci 1, `--batch`, satu thread — tanpa
+  `--dump`/`--os-shell`/flag destruktif. Output di-parse: blok
+  `Parameter: x (GET)` + `Type:` + `Title:`; "not injectable" dicatat
+  Analyst sebagai discarded, bukan temuan. Timeout 300 dtk.
+- **Analyst** kini memverifikasi ketiga sumber: port terbuka (nmap),
+  template match (Nuclei, confidence medium), dan parameter rentan
+  (sqlmap, high). Fallback lokal mencakup ketiganya.
+- **HackerOne** (`electron/integrations/hackerone.ts`): `POST
+  /v1/hackers/reports` (Hacker API v1, Basic auth API username + token,
+  JSON:API `team_handle/title/vulnerability_information/impact/
+  severity_rating`). Kredensial disimpan terenkripsi di KeyVault
+  (provider `hackerone`) sebagai JSON — token tidak pernah ke renderer
+  atau ke log. UI: kartu HackerOne di Pengaturan + tombol "Kirim ke
+  HackerOne" di Kotak Masuk (butuh team_handle program). Pengiriman
+  sungguhan butuh akun + token HackerOne asli; di sandbox diverifikasi
+  melawan server stub lokal (bentuk payload + auth + respons 201).
+- **Setup tool** (sandbox/VM baru): `scripts/setup-tools.sh` memasang
+  nmap (apt), nuclei v3.11.1 (GitHub release), sqlmap (pip). Instalasi
+  di luar `~` hilang saat VM diganti — jalankan ulang bila verifikasi
+  mengeluh "tidak terpasang".
+
+```bash
+npm run build
+npm run verify:phase5   # nmap + nuclei + sqlmap sungguhan + stub HackerOne
+```
+
+## Fase 6 — Scope Program + Template Nuclei Bawaan
+
+**Scope program** (`src/scope/scope.ts`, `electron/scopeStore.ts`):
+file `scope.json` di data aplikasi (mode 0600) berisi daftar program —
+handle, domain (`example.com` atau `*.example.com`), tool yang diizinkan,
+catatan. Aturan: localhost + IP privat selalu diizinkan (pengujian lokal);
+domain publik hanya diizinkan bila ada program yang mengizinkan host+tool
+itu. Gerbang scope ada di main process, SEBELUM persetujuan diminta:
+langkah di luar scope tidak pernah sampai ke dialog persetujuan, apalagi
+ke tool — di `request-tool-run` ditolak dengan pesan jelas, di
+`run-full-scan` langkahnya berstatus `denied` dan dicatat
+`tool.blocked_out_of_scope` di audit log. Rencana dari Planner membawa
+info scope per langkah (lokal / program X / di luar scope) dan UI
+menampilkan badge-nya + menonaktifkan tombol "Jalankan" untuk langkah
+di luar scope. Handle program dipakai juga sebagai team_handle HackerOne.
+
+**Template Nuclei bawaan** (`templates/nuclei/http/`): tiga template
+disertakan di repo — `http/technologies` (info, header Server/X-Powered-By),
+`http/missing-security-headers` (medium, ketiga header keamanan tidak ada),
+`http/exposed-git-config` (high, `/.git/config` terbaca). Runner Nuclei
+memetakan ID template ke file bawaan (`resolveTemplateArg`); ID yang
+tidak ada di sini diteruskan ke Nuclei (direktori template-nya sendiri).
+Lokasi bisa ditimpa env `NUCLEI_TEMPLATES_DIR`. Template divalidasi
+dengan `nuclei -validate` (catatan: ID template tidak boleh mengandung
+`/`, jadi ID-nya `http-technologies` dst; argumen `-t`-nya tetap
+`http/technologies`).
+
+```bash
+npm run build
+npm run verify:phase6   # 3 template bawaan sungguhan + regresi nmap
+```
+
+## Fase 7 — Template Nuclei Resmi + Ekspor/Impor Scope
+
+**Template resmi** (`electron/mcp/nuclei.ts`): tombol "Unduh Template
+Resmi" di Pengaturan menjalankan `nuclei -update-templates` (timeout
+10 menit, satu unduhan dalam satu waktu, dicatat `templates.updated`).
+Lokasi resmi dibaca dari `~/.config/nuclei/.templates-config.json`
+(kunci `nuclei-templates-directory`, default `~/nuclei-templates`) —
+bukan `~/.config/nuclei/templates`. Status menampilkan jumlah template
+bawaan vs resmi + versi resmi + tanggal update terakhir. Resolusi
+`-t` kini: **resmi didahulukan** (file `<resmi>/<id>.yaml` atau
+direktori `<resmi>/<id>` — mis. `http/technologies` resmi = 806 template
+tech-detect), lalu bawaan, lalu diteruskan apa adanya. Di sandbox:
+14.655 template resmi v10.5.4 (~85 MB) sudah terunduh dan terverifikasi.
+
+**Ekspor/impor scope** (main + preload + UI): "Ekspor Scope" membuka
+dialog simpan sistem (`bountyswarm-scope.json`); "Impor Scope" membuka
+dialog buka file — isi divalidasi penuh (`validateScopeFile`) sebelum
+menimpa `scope.json`; file bukan JSON / scope tidak valid ditolak dengan
+pesan jelas. Keduanya dicatat di audit log (`scope.exported` /
+`scope.imported`).
+
+```bash
+npm run build
+npm run verify:phase7   # resolusi resmi > bawaan + Nuclei resmi sungguhan
+```
+
+## Fase 8 — Lampiran HackerOne + Riwayat Scan
+
+**Lampiran** (`electron/integrations/hackerone.ts`, docs resmi Hacker
+API v1): alurnya tiga langkah — (1) buat report intent
+(`POST /v1/hackers/report_intents`, butuh program mengaktifkan Report
+Assistant), (2) unggah file ke intent (`POST .../attachments`,
+multipart `files[]`, maks 5 file × 10 MB — batas penjaga BountySwarm),
+(3) kirim laporan langsung (`POST /v1/hackers/reports`) dengan
+`attachment_ids` (atribut baru sejak Jul 2026) + referensi `{F<id>}`
+di markdown supaya lampiran tampil inline. Intent tidak pernah
+di-submit — hanya kendaraan upload. **Severity tetap terkirim**
+(berbeda dengan alur submit-intent yang kehilangan severity).
+Bila pembuatan intent gagal, laporan tetap dikirim tanpa lampiran dan
+hasilnya mencatat itu (`attachmentsSkipped`). UI: "Tambah Lampiran"
+(dialog sistem) di Kotak Masuk; hasil kirim melaporkan berapa lampiran
+yang terkirim.
+
+**Riwayat scan** (`src/history/scanHistory.ts`,
+`electron/scanHistory.ts`): setiap full-scan yang selesai tercatat di
+`<userData>/scans.json` (mode 0600, maks 100 entri, draf laporan
+dipotong 20.000 karakter; raw output tool tidak disimpan). UI "Riwayat
+Scan": daftar scan (tanggal, target, program, jumlah temuan), detail
+per scan, hapus satu entri, dan **bandingkan dua scan** — baru / hilang
+/ tetap berdasarkan judul temuan yang dinormalisasi (catatan: judul
+dibuat LLM, jadi perubahan kata-kata tercatat sebagai baru + hilang).
+
+```bash
+npm run build
+npm run verify:phase8   # stub HackerOne + store riwayat + diff
+```
+
+## Fase 9 — Notifikasi Scan Selesai + Ekspor Laporan
+
+**Notifikasi** (`electron/main.ts`, `electron/settingsStore.ts`):
+notifikasi OS (Electron `Notification`) muncul saat full-scan selesai
+— target, jumlah temuan terverifikasi, severity tertinggi; klik
+notifikasi memfokuskan jendela. Bisa dimatikan di Pengaturan →
+Notifikasi (tersimpan di `<userData>/settings.json`, default aktif).
+Dicatat di audit log (`notification.shown`).
+
+**Ekspor laporan** (`src/reports/markdownToHtml.ts`,
+`electron/reportExport.ts`): tombol **Ekspor Markdown** / **Ekspor
+PDF** di Kotak Masuk dan di detail tiap entri Riwayat Scan (dialog
+simpan sistem; nama file dibuat aman dari judul laporan). PDF dirender
+dari HTML lewat `webContents.printToPDF()` bawaan Electron (A4,
+jendela tersembunyi, dihancurkan setelah selesai — tanpa dependensi).
+Konverter Markdown→HTML sengaja minimal (heading, bold/italic, code,
+list, link http(s)) dan meng-escape semua HTML mentah — tautan
+`javascript:` dilucuti jadi teks biasa, tidak pernah jadi link.
+
+```bash
+npm run build
+npm run verify:phase9   # converter + settings store + tulis file md
+```
+
+## Fase 10 — Mode Gelap + Statistik Temuan
+
+**Tema** (`src/ui/styles.css`, `electron/settingsStore.ts`):
+pilihan di Pengaturan → Tampilan: **Sistem** (ikut preferensi OS,
+berubah otomatis saat OS berganti), **Gelap**, **Terang** — tersimpan
+di `settings.json`, diterapkan lewat `documentElement.dataset.theme`.
+Kedua tema didefinisikan penuh sebagai variabel CSS (terang adalah
+default `:root`; gelap `[data-theme="dark"]`), termasuk warna danger
+dan banner peringatan — tidak ada lagi warna gelap hardcode di input,
+`pre`, atau `.raw`.
+
+**Statistik** (`src/history/stats.ts`, kartu "Statistik Temuan" di UI):
+dihitung dari riwayat scan yang sudah ada — total scan, total temuan,
+rata-rata temuan/scan, distribusi severity (bar), per program, per
+target (10 teratas), **temuan berulang** (judul yang sama di ≥2 scan,
+case-insensitive, sekali per scan), dan tren 10 scan terakhir. Tidak
+ada data baru yang dikumpulkan.
+
+```bash
+npm run build
+npm run verify:phase10  # statistik + tema + settings store
+```
+
+## Fase 11 — Jadwal Scan Berkala
+
+**Jadwal** (`src/schedules/schedules.ts`, `electron/schedulesStore.ts`):
+jadwal tersimpan di `<userData>/schedules.json` (mode 0600) — nama,
+target, tool terkunci (nmap/nuclei/sqlmap), frekuensi harian/mingguan,
+jam (waktu lokal), hari untuk mingguan, aktif/nonaktif. Main process
+memeriksa tiap 60 detik; jadwal yang jatuh tempo dijalankan lewat
+pipeline full-scan yang sama (Executor → Analyst → Reporter) dan
+tercatat di riwayat dengan penanda "terjadwal".
+
+**Persetujuan (keputusan keamanan):** membuat/mengaktifkan jadwal
+ADALAH persetujuan Bos untuk scan berkala itu. Saat run, main process
+menerbitkan token approval sekali pakai dari ApprovalStore — tetap
+terikat tool+target+args dan tetap diverifikasi server MCP persis
+seperti persetujuan interaktif. Tidak ada target/tool baru tanpa
+persetujuan baru; scope gate tetap berlaku per langkah.
+
+**Batasan jujur:** jadwal HANYA berjalan saat aplikasi terbuka (tidak
+ada daemon latar). Bila aplikasi tutup saat jam jadwal, run terjadi
+sekali saat aplikasi dibuka kembali (catch-up satu kali, bukan
+berulang). Bila satu pipeline sedang berjalan, run terjadwal dilewati
+dan dicatat (`schedule.skipped`), bukan diantre.
+
+```bash
+npm run build
+npm run verify:phase11  # next-run harian/mingguan + due + langkah + store
+```
+
+## Fase 12 — Ringkasan Mingguan
+
+**Ringkasan** (`src/history/weeklySummary.ts`, kartu "Ringkasan
+Mingguan" di UI): membandingkan **7 hari terakhir vs 7 hari
+sebelumnya** (jendela bergulir, bukan minggu kalender — supaya selalu
+bermakna meski aplikasi dibuka tidak teratur). Isinya: jumlah scan dan
+temuan beserta selisihnya, distribusi severity minggu ini, **temuan
+baru** (ada minggu ini, tidak ada minggu lalu), **tidak muncul lagi**,
+**masih ada/berulang**, target teratas, dan scan+temuan per hari.
+Tombol **Ekspor Ringkasan (Markdown)** memakai IPC export-report
+Fase 9 yang sudah ada — tidak ada IPC baru.
+
+```bash
+npm run build
+npm run verify:phase12  # ringkasan + markdown dari riwayat fixture
+```
+
+## Fase 13 — Pintasan Keyboard
+
+**Pintasan** (`src/ui/shortcuts.ts`, listener di `App.tsx`):
+
+| Pintasan | Fungsi |
+| --- | --- |
+| Ctrl/⌘+K | Fokus ke kotak perintah |
+| Ctrl/⌘+Enter | Kirim perintah ke Planner |
+| Ctrl/⌘+Shift+S | Jalankan Rencana Lengkap |
+| Ctrl/⌘+E | Ekspor draf laporan (Markdown) |
+| ? | Tampilkan/sembunyikan daftar pintasan (Esc menutup) |
+
+Tombol **"? Pintasan"** di header membuka daftar yang sama (dirender
+dari satu daftar `SHORTCUTS` — tidak ada duplikasi). Aturan keamanan:
+pintasan **dimatikan saat dialog persetujuan terbuka** (keputusan
+persetujuan tidak boleh dipicu dari keyboard), dan saat mengetik hanya
+Ctrl/⌘+Enter dan Ctrl/⌘+K yang aktif. Jalankan Rencana Lengkap via
+pintasan tetap meminta persetujuan per langkah seperti biasa.
+
+```bash
+npm run build
+npm run verify:phase13  # pencocokan tombol + integrasi App
+```
+
+## Fase 14 — Ekspor Riwayat Scan ke CSV
+
+**Ekspor** (`src/history/csvExport.ts`, IPC `bounty:export-history-csv`):
+tombol **"Ekspor Riwayat (CSV)"** di Riwayat Scan menulis seluruh
+riwayat (`scans.json`, maks 100 entri) ke file CSV lewat dialog simpan
+sistem (nama default `bountyswarm-riwayat-YYYY-MM-DD.csv`). Satu baris
+per temuan (`jenis=finding`) dan per temuan yang disaring
+(`jenis=discarded`, beserta alasannya); scan tanpa temuan tetap muncul
+satu baris dengan kolom temuan kosong. Kolom: scan_id, tanggal (ISO
+8601), target, program, terjadwal (ya/tidak), sumber, tool, target
+langkah, status langkah, jenis, temuan, severity, confidence, alasan
+disaring. Quoting mengikuti RFC 4180 (field berisi koma/kutip/newline
+dibungkus `"..."` dengan kutip digandakan). Ekspor dicatat di audit
+log (`history.exported`).
+
+```bash
+npm run build
+npm run verify:phase14  # CSV dari riwayat fixture + IPC
+```
+
+## Fase 15 — Pencarian di Riwayat
+
+**Pencarian** (`src/history/searchHistory.ts`, bar pencarian di Riwayat
+Scan): teks dicocokkan case-insensitive di target, program, judul
+temuan, judul yang disaring, dan isi draf laporan — tiap kata (dipisah
+spasi) harus muncul (AND). Filter: severity (entri punya ≥1 temuan
+severity itu), program (handle atau "(lokal)"), dan "Terjadwal saja".
+Tombol `/` memfokuskan kotak pencarian (pintasan baru di Fase 13).
+Perbandingan dua scan dan ekspor CSV mengikuti hasil yang terfilter —
+tombol ekspor berubah menjadi "Ekspor Hasil Pencarian (CSV)" saat ada
+filter aktif (IPC Fase 14 menerima daftar ID opsional).
+
+```bash
+npm run build
+npm run verify:phase15  # pencarian + filter + ekspor terfilter
+```
+
+## Fase 16 — Mode Fokus (Sembunyikan Panel)
+
+**Mode fokus** (`AppSettings.focusMode`, tersimpan di
+`settings.json`): tombol **"Mode Fokus"** di header (atau pintasan
+Ctrl/⌘+Shift+F, atau Esc untuk keluar) menyembunyikan 5 panel
+sekunder — Riwayat Scan, Statistik Temuan, Ringkasan Mingguan, Jadwal
+Scan Berkala, dan Pengaturan — sehingga yang tersisa hanya Dasbor
+Perintah dan Kotak Masuk Laporan. Bar penjelas muncul di bawah header
+selama mode fokus aktif. Pilihan mode fokus tersimpan dan bertahan
+saat aplikasi dibuka lagi. Pintasan tercatat di daftar pintasan (`?`).
+
+```bash
+npm run build
+npm run verify:phase16  # settings focusMode + struktur UI
+```
+
+## Fase 17 — Paket Rilis (Installer)
+
+**Paket rilis** (`electron-builder.yml`, `build/icon.png`,
+electron-builder 26.18.0):
+
+```bash
+npm run dist      # Linux: AppImage + .deb → release/
+npm run dist:win  # Windows: NSIS — jalankan di Windows (atau wine)
+npm run dist:mac  # macOS: DMG — jalankan di macOS
+```
+
+- Identitas: `id.mybooam.bountyswarm`, produk `BountySwarm` 0.1.0,
+  homepage `https://mybooam.my.id`. Hanya `dist-electron/`,
+  `dist-renderer/`, dan `package.json` yang dikemas (React sudah
+  di-bundle Vite; tanpa dependensi runtime).
+- Ikon `build/icon.png` 512×512.
+- **Tanpa code signing** (aplikasi lokal): Windows/macOS akan
+  menampilkan peringatan SmartScreen/Gatekeeper saat pertama dibuka —
+  normal untuk aplikasi tanpa sertifikat.
+- `npm run verify:phase17` memeriksa konfigurasi + keberadaan hasil
+  build di `release/`.
+- **Rebuild 2026-12-06 ~13:23 WIB:** paket dibangun ulang dari kode
+  terbaru (Fase 21–30 ikut di dalamnya) — AppImage 118.084.867 byte
+  (~113 MB) + .deb 91.517.560 byte (~87 MB), `latest-linux.yml`
+  diperbarui (releaseDate 2026-12-06T06:23:48Z). Isi asar diperiksa
+  mengandung penanda fase baru (`prefers-contrast`, `CodedError`,
+  `FONT_SIZE_PX`, `bountyswarm-theme`, `panelThemes`) dan AppImage
+  lolos smoke test (app.start baru di audit log, 3 tool MCP
+  terverifikasi).
+
+## Fase 18 — Cadangan & Pulihkan Data
+
+**Cadangan** (`src/backup/backup.ts`, `electron/backupStore.ts`,
+IPC `bounty:export-backup` / `bounty:import-backup`): tombol
+**"Cadangkan Data (JSON)"** dan **"Pulihkan dari Cadangan…"** di
+Pengaturan → Cadangan Data. Satu file JSON
+(`bountyswarm-cadangan-YYYY-MM-DD.json`) berisi scope program,
+riwayat scan, jadwal, pengaturan, dan audit log (5000 baris terakhir).
+
+- **Kunci API TIDAK ikut dicadangkan** — `keys.enc.json` terikat ke
+  keyring mesin ini (safeStorage) dan tidak bisa dipulihkan di mesin
+  lain. Di mesin baru, simpan ulang key di Pengaturan.
+- **Pemulihan semua-atau-tidak-sama-sekali:** semua bagian divalidasi
+  dulu (scope, riwayat, jadwal, pengaturan, audit log); bila satu
+  bagian tidak valid, tidak ada yang ditulis dan pesannya menyebut
+  bagian yang bermasalah. File yang hilang di mesin baru dianggap
+  kosong (normal), file yang rusak memunculkan peringatan saat
+  mencadangkan.
+- Baris audit dari cadangan **ditambahkan** ke log yang ada (duplikat
+  dilewati), bukan mengganti — jejak audit tidak pernah hilang.
+  Pemulihan dicatat (`backup.restored`) dan panel langsung dimuat
+  ulang.
+
+```bash
+npm run build
+npm run verify:phase18  # validasi cadangan + store roundtrip + IPC
+```
+
+## Fase 19 — Detail Temuan (Modal)
+
+**Detail temuan** (`src/history/findingDetail.ts`, modal di
+`src/ui/App.tsx`): tiap baris temuan — di Kotak Masuk Laporan maupun
+di detail Riwayat Scan — punya tombol **"Lihat temuan"** yang membuka
+modal berisi:
+
+- Judul + severity + confidence
+- Konteks scan: target, program, tanggal, terjadwal, sumber analisis,
+  tool yang dipakai
+- **Bukti**, **Reproduksi**, dan **Rekomendasi** (masing-masing hanya
+  bila ada isinya)
+- Tombol **"Salin temuan"** — menyalin seluruh isi ke clipboard
+  (format teks oleh `formatFindingCopy`)
+
+Modal ditutup dengan Esc, tombol Tutup, atau klik di luar modal.
+Temuan dari Riwayat hanya menyimpan judul/severity/confidence
+(`ScanFinding`) — bagian bukti/reproduksi/rekomendasi dihilangkan
+di modal, bukan diisi tebakan.
+
+```bash
+npm run build
+npm run verify:phase19  # teks salinan + struktur modal
+```
+
+## Fase 20 — Update Otomatis
+
+**Update otomatis** (`electron-updater` 6.8.11, `src/updates/updateState.ts`,
+IPC `bounty:check-for-updates` / `download-update` / `install-update`,
+seksi Pengaturan → Pembaruan Aplikasi): kanal rilis = GitHub Releases
+`mybooam/bountyswarm` (lihat `publish:` di `electron-builder.yml`).
+
+- **Boss-first:** pemeriksaan otomatis saat aplikasi dibuka (bisa
+  dimatikan di Pengaturan), tetapi unduhan dan pemasangan TIDAK
+  pernah berjalan sendiri — Bos menekan "Unduh Pembaruan", lalu
+  "Pasang & Restart". `autoDownload` dan `autoInstallOnAppQuit`
+  mati di kode.
+- Status (idle → checking → available → downloading → downloaded /
+  up-to-date / error) dipegang main process dan didorong ke renderer
+  lewat event; audit mencatat `update.available`,
+  `update.downloaded`, `update.installed`, `update.check_failed`.
+- **Repo rilis BELUM ADA** — buat repo GitHub `mybooam/bountyswarm`,
+  lalu terbitkan rilis pertama: `npm run dist:publish` (butuh
+  `GH_TOKEN` di environment) mengunggah AppImage/.deb +
+  `latest-linux.yml` ke GitHub Releases. Sampai saat itu pemeriksaan
+  gagal dengan pesan yang jelas dan tidak mengganggu apa pun.
+- `npm run dist` / `dist:win` / `dist:mac` TIDAK pernah mengunggah
+  (flag `-p never` eksplisit); `latest-linux.yml` tetap dihasilkan
+  di `release/` sebagai file kanal rilis.
+
+```bash
+npm run build
+npm run verify:phase20  # state machine + wiring + kanal rilis
+```
+
+## Fase 21 — Ekspor Audit Log
+
+**Ekspor audit log** (`src/security/auditExport.ts`, IPC
+`bounty:get-audit-log-info` / `bounty:export-audit-log`, seksi
+Pengaturan → Audit Log): panel menampilkan jumlah baris + rentang
+waktu log, lalu dua tombol ekspor:
+
+- **JSONL** (`bountyswarm-audit-YYYY-MM-DD.jsonl`) — satu baris JSON
+  per kejadian, salinan paling setia dari `logs/audit.log`.
+- **CSV** (`bountyswarm-audit-YYYY-MM-DD.csv`) — kolom
+  `ts,event,detail` (detail = JSON dalam satu field, RFC 4180),
+  enak dibuka di spreadsheet.
+
+Mengekspor tidak mengubah atau menghapus log di aplikasi (tidak ada
+tombol hapus log — jejak audit bersifat append-only). Baris yang
+tidak bisa diparse dilewati dan jumlahnya dilaporkan. Ekspor
+sendiri dicatat di audit log (`audit.exported`).
+
+```bash
+npm run build
+npm run verify:phase21  # format ekspor + integrasi store
+```
+
+## Fase 22 — Impor dari HackerOne
+
+**Impor laporan HackerOne** (`electron/integrations/hackerone.ts`:
+`listMyReports` / `parseMyReportsPage`, store
+`electron/hackeroneReportsStore.ts`, IPC
+`bounty:get-hackerone-reports` / `bounty:import-hackerone-reports`
+/ `bounty:open-hackerone-report`, kartu Laporan HackerOne di UI):
+satu tombol **Impor dari HackerOne** menarik laporan yang Bos
+kirim sendiri lewat `GET /v1/hackers/me/reports` (Basic auth
+dengan kredensial yang sama seperti pengiriman — tombol nonaktif
+bila kredensial belum disimpan). Diambil maks 4 halaman × 25
+(100 laporan terbaru), dideduplikasi per ID, diurutkan terbaru
+dulu, dan disimpan di `<userData>/hackerone-reports.json`
+(mode 0600) sehingga bisa dilihat tanpa koneksi.
+
+Per laporan: judul, state (new/triaged/needs-more-info/resolved/
+not-applicable/informative/duplicate/spam), severity, program,
+tanggal kirim, dan tombol **Buka ↗** ke
+`hackerone.com/reports/<id>`. Tautan dibuka lewat
+`shell.openExternal` di main dengan allowlist ketat
+(`^https://hackerone\.com/reports/\d+$`) — renderer tetap tidak
+bisa membuka jendela (`setWindowOpenHandler` deny). Filter state
+di atas daftar.
+
+Catatan jujur: `total_awarded_amount` disimpan bila API
+mengembalikannya, tapi **tidak ditampilkan** di UI v1 — satuannya
+(dolar vs sen) belum terverifikasi. Impor sungguhan butuh
+kredensial HackerOne asli Bos; di sandbox endpoint sudah
+dipastikan hidup (probe tanpa auth → HTTP 401).
+
+```bash
+npm run build
+npm run verify:phase22  # parse + paginasi + store + probe endpoint
+```
+
+## Fase 23 — Mode Terang/Gelap Per-Panel
+
+**Tema per-panel** (`src/ui/panelThemes.ts`, `AppSettings.panelThemes`,
+CSS `.card-head`): tiap dari 8 kartu — Dasbor Perintah, Panel
+Status Tim (+ Kotak Masuk), Riwayat Scan, Laporan HackerOne,
+Statistik Temuan, Ringkasan Mingguan, Jadwal Scan Berkala,
+Pengaturan — punya tombol **Tema: Ikut tema / Gelap / Terang** di
+headernya. Sekali klik memutar ikut tema → gelap → terang;
+pilihan tersimpan di `settings.json` (dan ikut tercadangkan di
+file backup Fase 18; cadangan lama tanpa field ini dipulihkan
+dengan default `{}`).
+
+Cara kerjanya: section yang temanya di-override membawa atribut
+`data-theme="dark"` / `"light"` sendiri. Selektor CSS tema sudah
+berupa `[data-theme="dark"]` (berlaku untuk elemen apa pun, bukan
+hanya `<html>`), jadi variabel warna kartu itu diwariskan ke semua
+isinya — modal dan header tetap mengikuti tema global. Panel yang
+disembunyikan mode fokus tetap menyimpan temanya.
+
+```bash
+npm run build
+npm run verify:phase23  # putaran tema + 8 section + store
+```
+
+## Fase 24 — Multi-bahasa Indonesia/Inggris
+
+**Kamus i18n** (`src/i18n/strings.ts`, 433 kunci per bahasa):
+fungsi `t(lang, kunci, params)` dengan interpolasi `{var}` dan
+plural sederhana (`"1 laporan|{n} laporan"` dipilih dari
+`params.n`); fallback kunci hilang di EN → nilai ID, hilang di
+keduanya → kuncinya. `localeFor(lang)` → `id-ID`/`en-US` untuk
+semua `toLocaleString`/`toLocaleDateString` (tidak ada lagi
+literal `'id-ID'` di `App.tsx`).
+
+**Switcher bahasa** di header: dua tombol kecil **ID** / **EN**
+(`aria-pressed`, yang aktif `disabled`), memanggil
+`changeLanguage` yang menyimpan via `saveSettings` seperti
+`changeTheme`; `document.documentElement.lang` ikut diubah.
+Bahasa tersimpan di `AppSettings.language` (default `'id'`) dan
+di `BackupSettings` (cadangan lama tanpa field → `'id'`).
+
+Modul pembantu ikut berparam bahasa (default `'id'` supaya
+pemanggil lama tetap jalan): `shortcuts.ts` (`description` →
+`descriptionKey`, kunci `shortcuts.desc.*`),
+`formatUpdateStatus(state, lang)`,
+`weeklySummaryMarkdown(summary, lang)`,
+`formatFindingCopy(finding, ctx, lang)`,
+`panelThemeLabel(theme, lang)` + `panelLabel(id, lang)`
+(menggantikan konstanta `PANEL_LABELS`).
+
+**Tetap Bahasa Indonesia di fase ini** (batasan): pesan error
+dari main process (dilempar lewat IPC), teks perintah contoh
+awal, isi laporan yang dihasilkan LLM/template, dan teks bukti
+temuan (data pengguna).
+
+```bash
+npm run build
+npm run verify:phase24  # paritas kamus + fallback + plural + UI
+```
+
+## Fase 25 — Pesan error main process bilingual
+
+**Katalog error** (`src/i18n/errors.ts`, 177 kode per bahasa,
+terpisah dari kamus UI): `ErrorCode` (union kode per kelompok
+modul — `scope.*`, `h1.*`, `mcp.*`, `tool.*`, `backup.*`,
+`schedule.*`, `nmap.*`, `nuclei.*`, `sqlmap.*`, `executor.*`,
+`settings.*`, `history.*`, `reports.*`, `update.*`,
+`command.*`, `generic.*`); `errorMessage(kode, lang, params)`
+dengan interpolasi `{var}`; fallback kode tak dikenal →
+kodenya sendiri; `CodedError extends Error { code, params }`
+(pesan bawaan = teks Indonesia); `translateIpcError(e, lang)`.
+
+**Isi katalog Indonesia = pesan lama VERBATIM** (dengan
+`{params}` di tempat interpolasi) — semua 259 tes lama lolos
+tanpa perubahan. Label aksi HackerOne (`intent`/`upload`/
+`import`) diterjemahkan di dalam template `{action}`.
+
+**Main** (`electron/main.ts`): `currentLang` module-level,
+diisi saat settings dimuat di startup, diperbarui di
+`bounty:save-settings` dan `bounty:import-backup`; wrapper
+`ipc(channel, fn)` membungkus semua 42 `ipcMain.handle` —
+CodedError diterjemahkan ke bahasa aktif sebelum sampai ke
+renderer, error lain diteruskan apa adanya. Modul main-side
+melempar CodedError: validator murni (`tools/*`, `scope.ts`,
+`schedules.ts`, `backup.ts` — `validateBackupFile` menerima
+`lang` dan menerjemahkan daftar errornya), store
+(`settingsStore`, `schedulesStore`, `scanHistory`,
+`backupStore`, `hackeroneReportsStore`, `scopeStore`),
+`HackerOneError`/`McpClientError`/`NmapError`/`NucleiError`/
+`SqlmapError` kini extend `CodedError` (`instanceof` lama
+tetap lolos). Notifikasi OS full-scan, teks tahap pipeline,
+catatan rencana Planner, judul langkah tool, judul dialog
+native, dan alasan lampiran dilewati ikut diterjemahkan via
+kunci baru di `strings.ts`.
+
+**Jembatan kode MCP** (keterbatasan yang ditemukan saat
+inventaris): server MCP mengembalikan `{error: e.message}`
+JSON, sehingga kode error hilang di perjalanan. Kini server
+mengirim `{error, code?, params?}`, client membangun ulang
+`CodedError`, dan `runExecutorStep(step, deps, lang='id')`
+menerjemahkan error tool ke bahasa aktif sebelum masuk ke
+hasil Executor.
+
+**Tetap Bahasa Indonesia** (sengaja): audit log (catatan,
+bukan UI), isi laporan/bukti temuan (data pengguna), teks
+perintah contoh awal, pesan KeyVault (sudah Inggris),
+error provider LLM (jalur fallback internal), error parse
+Planner (fallback template), dan pesan validasi MCP
+`-32602` yang bukan CodedError.
+
+```bash
+npm run build
+npm run verify:phase25  # paritas katalog + tanpa throw ID di modul user-facing + currentLang + IPC
+```
+
+## Fase 26 — Tema Kustom (Warna Aksen)
+
+**Warna aksen** (`src/ui/accentColors.ts`, `AppSettings.accent`):
+di Pengaturan → Tampilan → Warna Aksen, Bos bisa memilih salah
+satu dari 6 preset — Biru (default), Hijau, Ungu, Oranye, Merah,
+Teal — atau warna bebas lewat color-picker ("Kustom"). Aksen
+mengubah variabel CSS `--accent` saja (tombol, link, status kerja,
+bilah grafik); variabel warna lain tidak disentuh. Tiap preset
+punya pasangan hex terang+gelap; untuk warna kustom, varian
+gelapnya diturunkan otomatis dengan `lightenHex(hex, 0.3)`.
+Pilihan tersimpan di `settings.json` dan ikut tercadangkan di
+file backup (cadangan lama tanpa field ini dipulihkan dengan
+preset biru). Tombol "Kembalikan ke default" mengembalikan
+aksen ke biru. Tema per-panel (Fase 23) tidak diubah — aksen
+bersifat global dan diwariskan ke panel lewat variabel CSS.
+
+Catatan: warna kustom yang kontrasnya buruk adalah pilihan Bos —
+tidak ada validator kontras di fase ini; bila teks tombol sulit
+dibaca, pilih preset atau warna yang lebih gelap.
+
+```bash
+npm run build
+npm run verify:phase26  # preset + resolve + store + UI + CSS
+```
+
+## Fase 27 — Ekspor/Impor Tema
+
+**File tema** (`src/theme/themeFile.ts`, IPC
+`bounty:export-theme` / `bounty:import-theme`): satu file JSON
+(`bountyswarm-theme-YYYY-MM-DD.json`, `{app, kind:'theme',
+version:1, exportedAt, theme:{theme, accent, panelThemes}}`)
+untuk berbagi kombinasi tampilan antar mesin. Isinya tampilan
+SAJA — tema global, aksen, tema per-panel. Bahasa SENGAJA
+tidak ikut (bukan visual), begitu pula API key, scope, riwayat,
+dan jadwal (itu urusan file cadangan Fase 18).
+
+Impor bersifat atomic seperti restore backup: seluruh isi
+divalidasi dulu (`validateThemeFile`, tidak pernah throw,
+error terkumpul dan diterjemahkan ke bahasa aktif via 9 kode
+`theme.*` di `src/i18n/errors.ts`); bila ada yang tidak valid,
+tidak ada yang ditulis. Field tampilan yang hilang mendapat
+default (tema 'system', aksen preset biru, panelThemes `{}`).
+Impor yang berhasil langsung menerapkan tema tanpa restart;
+ekspor/impor dicatat di audit log (`theme.exported`,
+`theme.imported`, `theme.import_failed`). Dialog dibatalkan
+bukan error.
+
+```bash
+npm run build
+npm run verify:phase27  # roundtrip + validasi + IPC + UI + i18n
+```
+
+## Fase 28 — Mode Kontras Tinggi
+
+**Mode kontras tinggi** (`AppSettings.highContrast`,
+`src/ui/highContrast.ts`, CSS `[data-contrast="high"]`):
+toggle checkbox di Pengaturan → Tampilan. Border kartu/tombol/
+input jadi 2px, outline fokus 3px solid, dan semua pasangan
+teks/latar lolos WCAG AA (≥ 4.5:1) di kedua varian — terang
+(min 8.08:1) dan gelap (min 7.57:1). Berlaku untuk tema terang
+maupun gelap dan untuk panel dengan `data-theme` sendiri
+(Fase 23). Warna aksen kustom (Fase 26) SENGAJA dikesampingkan
+saat HC aktif — aksesibilitas di atas pilihan aksen.
+
+Satu pengecualian yang ditangani eksplisit: teks tombol putih
+di atas aksen terang varian gelap (#7ab8ff) hanya ~2.1:1, jadi
+tombol di HC gelap memakai teks hitam (~10.1:1). Palet HC
+hidup di `src/ui/highContrast.ts` sebagai satu-satunya sumber
+nilai; CSS memakai nilai yang sama persis (verify-phase28
+memeriksa paritas + menghitung semua rasio dari palet).
+
+Pilihan tersimpan di `settings.json` (dan ikut tercadangkan
+di file backup Fase 18; cadangan lama tanpa field ini
+dipulihkan dengan default `false`), ikut dibawa file tema
+Fase 27 (`theme.highContrast`, opsional; hilang → `false`).
+Tanpa deteksi otomatis `prefers-contrast` OS di fase ini
+(toggle manual saja). HC tidak mengubah layout, ukuran font,
+atau perilaku — hanya warna + ketebalan border/outline.
+
+```bash
+npm run build
+npm run verify:phase28  # rasio WCAG AA + paritas CSS + store + UI
+```
+
+## Fase 29 — Ukuran Font
+
+**Ukuran font aplikasi** (`AppSettings.fontSize`,
+`src/ui/fontSize.ts`): empat preset di Pengaturan → Tampilan —
+Kecil (14), Sedang (16), Besar (18), Sangat besar (20) — sebagai
+ukuran font root (px). Semua deklarasi `font-size` di
+`styles.css` sudah dikonversi ke rem berbasis 16 (25 deklarasi:
+1.75rem/1rem/0.875rem/0.8125rem/0.75rem/0.6875rem), jadi
+mengubah root menskalakan seluruh huruf aplikasi; padding,
+margin, dan border tetap px dan layout tidak berubah. Radio
+yang dipilih ikut membesar — itu pratinjau langsungnya.
+
+Pilihan tersimpan di `settings.json` (dan ikut tercadangkan di
+file backup Fase 18; cadangan lama tanpa field ini dipulihkan
+dengan default `'medium'`), ikut dibawa file tema Fase 27
+(`theme.fontSize`, opsional; hilang → `'medium'`; nilai tak
+valid menolak file dengan kode `theme.invalidFontSize`).
+Pengecualian yang sah: `src/reports/markdownToHtml.ts` masih
+memakai px — itu dokumen cetak terpisah untuk ekspor PDF,
+bukan UI aplikasi, dan tidak terpengaruh font-size root
+jendela utama. Tidak ada zoom halaman, slider bebas, atau
+pintasan keyboard baru di fase ini.
+
+```bash
+npm run build
+npm run verify:phase29  # nol font-size px di CSS + store + tema + UI
+```
+
+## Fase 30 — Deteksi prefers-contrast OS
+
+**Kontras tinggi tri-state** (`AppSettings.highContrast`,
+`src/ui/highContrast.ts`): pilihan di Pengaturan → Tampilan
+kini tiga — **Otomatis (ikut OS)** (default), **Nyala**,
+**Mati** — menggantikan checkbox Fase 28. Renderer membaca
+`window.matchMedia('(prefers-contrast: more)')` dengan
+listener `change`, jadi bila Bos mengubah pengaturan kontras
+di OS saat aplikasi terbuka, tampilan ikut berubah langsung
+tanpa restart. Di bawah pilihan, tampil status efektifnya:
+"Saat ini: aktif (mengikuti OS)" / "aktif (dipaksa nyala)" /
+"nonaktif".
+
+Migrasi: nilai boolean lama dimigrasikan saat dibaca —
+`true` → `'on'`, `false` → `'auto'` (`false` lama tidak bisa
+dibedakan antara "sengaja dimatikan" vs "tidak pernah
+diatur"; `auto` hanya mengaktifkan HC bila OS memintanya,
+jadi migrasi ini aman). Berlaku sama untuk `settings.json`,
+file cadangan, dan file tema (nilai lain tetap menolak file
+dengan kode `theme.invalidHighContrast`). Bila OS/browser
+tidak mendukung `(prefers-contrast: more)` (matchMedia
+selalu false), `auto` berperilaku seperti mati.
+
+```bash
+npm run build
+npm run verify:phase30  # matriks resolve + migrasi + deteksi OS + UI
+```
+
+## Keamanan (tidak boleh dilonggarkan)
+
+- `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`
+- API key hanya di main process via `safeStorage`; renderer tidak pernah
+  melihat key. Jika `safeStorage` tidak tersedia (Linux tanpa keyring),
+  penyimpanan GAGAL TERTUTUP — tidak ada fallback plaintext.
+- Renderer hanya bisa memanggil `window.bountyAPI` (preload). Semua input
+  divalidasi ulang di main process.
+- Audit log: setiap perintah Bos, rencana Planner, dan (nanti) persetujuan
+  + pemanggilan tool dicatat dengan timestamp.
+- Tool ofensif hanya jalan setelah persetujuan eksplisit Bos (Fase 3).
+
+## Menjalankan
+
+```bash
+cd bountyswarm
+npm install
+npm run dev        # Vite (renderer :5173) + tsc watch + Electron
+npm run build      # tsc (main) + vite build (renderer)
+npm test           # Vitest — router, planner, validasi
+npm run typecheck
+```
+
+Catatan Linux: `safeStorage` butuh secret service (mis. `gnome-keyring`).
+Tanpa itu, tombol Simpan API key akan menampilkan error — itu perilaku
+yang benar, bukan bug. Jalankan `gnome-keyring-daemon --start` dulu.
+
+## Roadmap
+
+1. **Fase 1 (ini):** Electron + safeStorage + UI dasar ✅
+2. **Fase 2:** CrewAI/LangGraph + Planner + 1 model (Gemini free / Ollama) ✅ — Ollama lokal, crew native TS (lihat § Fase 2)
+3. **Fase 3:** MCP server (127.0.0.1 + Bearer) + `run_nmap` + persetujuan Bos ✅ — server JSON-RPC native, approvalToken sekali pakai, nmap sungguhan terverifikasi (lihat § Fase 3)
+4. **Fase 4:** Executor, Analyst, Reporter + Router LLM fallback penuh ✅ — pipeline end-to-end terverifikasi (lihat § Fase 4)
+5. **Fase 5:** Nuclei, SQLMap, HackerOne, penyempurnaan UI ✅ — semua tool + pengiriman terverifikasi (lihat § Fase 5)
+6. **Fase 6:** Scope program + template Nuclei bawaan ✅ — gerbang scope + 3 template terverifikasi (lihat § Fase 6)
+7. **Fase 7:** Template Nuclei resmi + ekspor/impor scope ✅ — 14.655 template resmi + roundtrip scope terverifikasi (lihat § Fase 7)
+8. **Fase 8:** Lampiran HackerOne + riwayat scan ✅ — alur intent + attachment_ids + perbandingan scan terverifikasi (lihat § Fase 8)
+9. **Fase 9:** Notifikasi scan selesai + ekspor laporan ✅ — notifikasi OS + ekspor md/pdf terverifikasi (lihat § Fase 9)
+10. **Fase 10:** Mode gelap + statistik temuan ✅ — tema Sistem/Gelap/Terang + kartu statistik terverifikasi (lihat § Fase 10)
+11. **Fase 11:** Jadwal scan berkala ✅ — jadwal harian/mingguan + token pre-approved + tick 60 detik terverifikasi (lihat § Fase 11)
+12. **Fase 12:** Ringkasan mingguan ✅ — 7 hari vs 7 hari sebelumnya + ekspor Markdown terverifikasi (lihat § Fase 12)
+13. **Fase 13:** Pintasan keyboard ✅ — 5 pintasan + overlay bantuan terverifikasi (lihat § Fase 13)
+14. **Fase 14:** Ekspor riwayat ke CSV ✅ — CSV RFC 4180 + IPC ekspor terverifikasi (lihat § Fase 14)
+15. **Fase 15:** Pencarian di riwayat ✅ — teks AND + filter severity/program/terjadwal terverifikasi (lihat § Fase 15)
+16. **Fase 16:** Mode fokus ✅ — 5 panel sekunder disembunyikan, tersimpan di settings (lihat § Fase 16)
+17. **Fase 17:** Paket rilis ✅ — AppImage + .deb Linux terverifikasi; NSIS/DMG terkonfigurasi (lihat § Fase 17)
+18. **Fase 18:** Cadangan & pulihkan data ✅ — satu file JSON, validasi semua-atau-tidak-sama-sekali (lihat § Fase 18)
+19. **Fase 19:** Detail temuan (modal) ✅ — bukti/reproduksi/rekomendasi + salin (lihat § Fase 19)
+20. **Fase 20:** Update otomatis ✅ — electron-updater, kanal GitHub Releases (lihat § Fase 20)
+21. **Fase 21:** Ekspor audit log ✅ — JSONL + CSV, log tidak berubah (lihat § Fase 21)
+22. **Fase 22:** Impor dari HackerOne ✅ — laporan Bos ditarik read-only, maks 100 terbaru (lihat § Fase 22)
+23. **Fase 23:** Mode terang/gelap per-panel ✅ — tombol tema di tiap kartu, tersimpan di pengaturan (lihat § Fase 23)
+24. **Fase 24:** Multi-bahasa Indonesia/Inggris ✅ — kamus 433 kunci, switcher ID/EN di header, bahasa tersimpan di pengaturan + cadangan (lihat § Fase 24)
+25. **Fase 25:** Pesan error main process bilingual ✅ — katalog 177 kode ID/EN, wrapper IPC menerjemahkan CodedError ke bahasa aktif, jembatan kode lewat MCP (lihat § Fase 25)
+26. **Fase 26:** Tema kustom (warna aksen) ✅ — 6 preset + color-picker kustom, tersimpan di pengaturan + cadangan (lihat § Fase 26)
+27. **Fase 27:** Ekspor/impor tema ✅ — satu file JSON tampilan saja (tema + aksen + tema per-panel), impor atomic tanpa restart (lihat § Fase 27)
+28. **Fase 28:** Mode kontras tinggi ✅ — tri-state (Otomatis/Nyala/Mati, mengikuti OS — lihat Fase 30), WCAG AA ≥ 4.5:1 di varian terang+gelap, ikut file tema (lihat § Fase 28)
+29. **Fase 29:** Ukuran font ✅ — 4 preset (14/16/18/20), seluruh huruf ikut skala via rem, ikut settings + backup + file tema (lihat § Fase 29)
+30. **Fase 30:** Deteksi prefers-contrast OS ✅ — kontras tinggi tri-state (Otomatis/Nyala/Mati), mengikuti pengaturan kontras OS secara live, status efektif tampil di Pengaturan (lihat § Fase 30)
+31. **Berikutnya (belum disepakati):** —

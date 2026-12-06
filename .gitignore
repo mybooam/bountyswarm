@@ -1,0 +1,11 @@
+node_modules/
+dist-electron/
+dist-renderer/
+dist/
+*.log
+logs/
+.DS_Store
+# Electron userData (keys.enc.json + audit.log) lives outside the repo
+# by design — never commit encrypted key material either.
+release/
+.build-tmp/

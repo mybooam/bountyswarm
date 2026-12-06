@@ -1,0 +1,21 @@
+# Template bawaan BountySwarm — direktori .git yang terekspos.
+# Aman (GET saja, hanya membaca). Temuan high bila /.git/config bisa dibaca.
+id: http-exposed-git-config
+
+info:
+  name: Exposed Git Config
+  author: bountyswarm
+  severity: high
+  description: File /.git/config dapat diakses publik — repositori Git terekspos.
+  tags: exposure, git
+
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}/.git/config"
+    matchers:
+      - type: word
+        part: body
+        words:
+          - "[core]"
+          - "repositoryformatversion"

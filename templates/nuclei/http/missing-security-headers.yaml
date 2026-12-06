@@ -1,0 +1,35 @@
+# Template bawaan BountySwarm — header keamanan yang hilang.
+# Aman (GET saja). Cocok bila KETIGA header keamanan umum tidak ada.
+id: http-missing-security-headers
+
+info:
+  name: Missing Security Headers
+  author: bountyswarm
+  severity: medium
+  description: Respons tidak menyertakan Strict-Transport-Security, Content-Security-Policy, maupun X-Frame-Options.
+  tags: misconfig, headers
+
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}/"
+    matchers-condition: and
+    matchers:
+      - type: word
+        part: header
+        negative: true
+        case-insensitive: true
+        words:
+          - "strict-transport-security"
+      - type: word
+        part: header
+        negative: true
+        case-insensitive: true
+        words:
+          - "content-security-policy"
+      - type: word
+        part: header
+        negative: true
+        case-insensitive: true
+        words:
+          - "x-frame-options"

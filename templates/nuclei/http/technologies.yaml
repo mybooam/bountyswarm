@@ -1,0 +1,25 @@
+# Template bawaan BountySwarm — deteksi teknologi lewat header respons.
+# Aman (GET saja, info). Dipakai saat rencana memakai template
+# "http/technologies" tanpa nuclei-templates terpasang di mesin.
+id: http-technologies
+
+info:
+  name: Detect Technologies via Response Headers
+  author: bountyswarm
+  severity: info
+  description: Mendeteksi teknologi server dari header respons (Server, X-Powered-By, dsb).
+  tags: tech, headers
+
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}/"
+    matchers:
+      - type: word
+        part: header
+        case-insensitive: true
+        words:
+          - "Server:"
+          - "X-Powered-By:"
+          - "X-AspNet-Version:"
+          - "X-Generator:"

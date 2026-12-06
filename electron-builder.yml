@@ -1,0 +1,55 @@
+# Konfigurasi paket rilis BountySwarm (Fase 17).
+#
+# Perintah:
+#   npm run dist      → Linux (AppImage + .deb) — berjalan di mesin ini
+#   npm run dist:win  → Windows (NSIS) — harus dijalankan di Windows (atau wine)
+#   npm run dist:mac  → macOS (DMG) — harus dijalankan di macOS
+#
+# Catatan:
+# - Hanya dist-electron/ + dist-renderer/ + package.json yang ikut ke paket;
+#   aplikasi tidak punya dependensi runtime (React sudah di-bundle Vite).
+#   electron-updater ikut di-bundle ke dist-electron oleh esbuild/tsc —
+#   ia adalah dependensi runtime (bukan devDependency).
+# - Ikon: build/icon.png (512x512). Untuk Windows/macOS, electron-builder
+#   menerima PNG ini apa adanya; .ico/.icns bisa dibuat dari PNG yang sama
+#   di mesin target bila diperlukan.
+# - Tanpa code signing (aplikasi lokal, bukan distribusi publik): pada
+#   Windows/macOS akan muncul peringatan SmartScreen/Gatekeeper saat
+#   pertama kali dibuka — normal untuk aplikasi tanpa sertifikat.
+# - Pembaruan otomatis (Fase 20): kanal rilis = GitHub Releases
+#   mybooam/bountyswarm. Repo itu BELUM ADA — buat repo + rilis pertama
+#   dulu (lihat README § Fase 20); sampai saat itu pemeriksaan pembaruan
+#   gagal dengan pesan yang jelas dan tidak mengganggu apa pun.
+#   `npm run dist` TIDAK pernah mengunggah (flag -p never); rilis
+#   diterbitkan dengan `npm run dist:publish` + GH_TOKEN.
+publish:
+  provider: github
+  owner: mybooam
+  repo: bountyswarm
+appId: id.mybooam.bountyswarm
+productName: BountySwarm
+copyright: Copyright © 2026 mybooam
+directories:
+  output: release
+files:
+  - dist-electron/**/*
+  - dist-renderer/**/*
+  - package.json
+linux:
+  target:
+    - AppImage
+    - deb
+  category: Utility
+  maintainer: mybooam
+  icon: build/icon.png
+  syncDesktopName: true
+win:
+  target: nsis
+  icon: build/icon.png
+nsis:
+  oneClick: true
+  perMachine: false
+mac:
+  target: dmg
+  icon: build/icon.png
+  category: public.app-category.utilities
