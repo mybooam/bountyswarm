@@ -9,7 +9,7 @@
  * mengganti `window.bountyAPI.x(...)` menjadi `bridge.x(...)`.
  *
  * Nama command + nama argumen invoke HARUS sama persis dengan command
- * Rust di `src-tauri/src/commands/` (kontrak T7):
+ * Rust di `src-tauri/src/commands/` (kontrak T7, diperluas T8):
  *   execute_command { command }          — tanpa `note` (bridge yang
  *     menerjemahkan note dari source/fallbackReason, kunci
  *     main.planNoteLlm / main.planNoteFallback)
@@ -25,8 +25,22 @@
  *   get_settings() / save_settings { input }
  *   save_api_key { provider, api_key } / delete_api_key { provider }
  *   get_api_key_status()
+ *   export_scope() / import_scope()
+ *   get_nuclei_templates_status() / update_nuclei_templates()
+ *   submit_report_hackerone { team_handle, title, markdown,
+ *     severity_rating, attachment_paths? }
+ *   pick_attachments()
+ *   export_history_csv { scan_ids? } / export_backup() / import_backup()
+ *   export_theme() / import_theme()
+ *   export_report { payload }            — payload { markdown, title, format }
+ *   get_update_state() / check_for_updates() / download_update()
+ *   install_update()
+ *   get_audit_log_info() / export_audit_log { format }
+ *   get_hackerone_reports() / import_hackerone_reports()
+ *   open_hackerone_report { url }
  * Event Tauri (payload SAMA seperti event Electron):
  *   bounty:approval-request / bounty:pipeline-stage / bounty:agent-status
+ *   bounty:update-status (UpdateState — T8)
  *
  * HackerOne disusun dari command KeyVault (T3) — TANPA command Rust
  * baru: saveHackerOne menyimpan JSON {"username","token"} di bawah
@@ -34,18 +48,13 @@
  * username null (username hanya bisa dibaca main process dari isi key
  * yang tersimpan — belum ada command untuk itu; dicatat di README).
  *
- * Operasi yang DITUNDA ke T8 (butuh dialog file / plugin / H1 / update)
- * melempar error berkode `tauri.notAvailable` di mode Tauri, dan tetap
- * mendelegasikan ke bountyAPI di mode Electron: exportScope,
- * importScope, getNucleiTemplatesStatus, updateNucleiTemplates,
- * submitReportHackerOne, pickAttachments, exportHistoryCsv,
- * exportBackup, importBackup, exportTheme, importTheme, exportReport,
- * getUpdateState, checkForUpdates, downloadUpdate, installUpdate,
- * getAuditLogInfo, exportAuditLog, getHackerOneReports,
- * importHackerOneReports, openHackerOneReport.
- * Pengecualian: onUpdateStatus di mode Tauri mengembalikan unsubscribe
- * no-op (bukan throw) — App.tsx memanggilnya di useEffect tanpa
- * try/catch, jadi throw akan merusak setup effect.
+ * Impor backup/tema (T8): command Rust mengembalikan `errors` berisi
+ * KODE error (bukan pesan) — bridge menerjemahkannya di sini via
+ * `errorMessage()` ke bahasa UI aktif, persis pesan yang dikembalikan
+ * handler Electron.
+ *
+ * TIDAK ADA lagi operasi yang ditunda: semua 21 fungsi yang dulu
+ * melempar stub di mode Tauri kini invoke nyata (T8).
  *
  * Error: command Rust menolak invoke dengan `CommandError`
  * `{code, message, params?}`. Bila `code` ada di katalog
@@ -131,11 +140,16 @@ async function invokeCommand<T>(command: string, args?: Record<string, unknown>)
   }
 }
 
-/** Error berkode untuk operasi yang ditunda di mode Tauri. */
-export function tauriNotAvailable(op: string): Error {
-  const err = new Error(t(currentLanguage(), 'bridge.tauriNotAvailable', { op }));
-  (err as Error & { code: string }).code = 'tauri.notAvailable';
-  return err;
+/**
+ * Terjemahkan `errors` berisi KODE katalog (yang dikembalikan command
+ * Rust impor backup/tema) menjadi pesan bahasa UI aktif — persis pesan
+ * yang dikembalikan handler Electron. Kode yang tidak dikenal katalog
+ * dipakai apa adanya (perilaku `errorMessage`).
+ */
+function translateErrorCodes<T extends { errors?: string[] }>(res: T): T {
+  if (!res.errors) return res;
+  const lang = currentLanguage();
+  return { ...res, errors: res.errors.map((code) => errorMessage(code as ErrorCode, lang)) };
 }
 
 /**
@@ -241,28 +255,28 @@ export async function saveScope(scope: ScopeFile): Promise<{ ok: boolean; scope:
   return invokeCommand<{ ok: boolean; scope: ScopeFile }>('save_scope', { scope });
 }
 
-/** Ekspor scope ke file JSON (dialog simpan sistem). DITUNDA di Tauri (T8). */
+/** Ekspor scope ke file JSON (dialog simpan sistem). */
 export async function exportScope(): Promise<{ ok: boolean; cancelled?: boolean; path?: string }> {
   if (getBridgeKind() === 'electron') return electronApi().exportScope();
-  throw tauriNotAvailable('exportScope');
+  return invokeCommand<{ ok: boolean; cancelled?: boolean; path?: string }>('export_scope');
 }
 
-/** Impor scope dari file JSON. DITUNDA di Tauri (T8). */
+/** Impor scope dari file JSON. */
 export async function importScope(): Promise<{ ok: boolean; cancelled?: boolean; scope?: ScopeFile }> {
   if (getBridgeKind() === 'electron') return electronApi().importScope();
-  throw tauriNotAvailable('importScope');
+  return invokeCommand<{ ok: boolean; cancelled?: boolean; scope?: ScopeFile }>('import_scope');
 }
 
-/** Status template Nuclei (bawaan vs resmi). DITUNDA di Tauri (T8). */
+/** Status template Nuclei (bawaan vs resmi). */
 export async function getNucleiTemplatesStatus(): Promise<TemplatesStatus> {
   if (getBridgeKind() === 'electron') return electronApi().getNucleiTemplatesStatus();
-  throw tauriNotAvailable('getNucleiTemplatesStatus');
+  return invokeCommand<TemplatesStatus>('get_nuclei_templates_status');
 }
 
-/** Unduh/perbarui template Nuclei resmi. DITUNDA di Tauri (T8). */
+/** Unduh/perbarui template Nuclei resmi. */
 export async function updateNucleiTemplates(): Promise<{ ok: boolean; status: TemplatesStatus; output: string }> {
   if (getBridgeKind() === 'electron') return electronApi().updateNucleiTemplates();
-  throw tauriNotAvailable('updateNucleiTemplates');
+  return invokeCommand<{ ok: boolean; status: TemplatesStatus; output: string }>('update_nuclei_templates');
 }
 
 /** Jalankan satu langkah tool (menunggu persetujuan Bos di dialog UI). */
@@ -314,7 +328,7 @@ export async function getHackerOneStatus(): Promise<{ configured: boolean; usern
   return { configured: status.configured.includes('hackerone'), username: null };
 }
 
-/** Kirim draf laporan sungguhan ke HackerOne. DITUNDA di Tauri (T8). */
+/** Kirim draf laporan sungguhan ke HackerOne. */
 export async function submitReportHackerOne(
   teamHandle: string,
   title: string,
@@ -333,10 +347,24 @@ export async function submitReportHackerOne(
   if (getBridgeKind() === 'electron') {
     return electronApi().submitReportHackerOne(teamHandle, title, markdown, severityRating, attachmentPaths);
   }
-  throw tauriNotAvailable('submitReportHackerOne');
+  return invokeCommand<{
+    ok: boolean;
+    simulated: boolean;
+    reportId: string;
+    url: string;
+    attachmentIds: string[];
+    failedAttachments: Array<{ fileName: string; error: string }>;
+    attachmentsSkipped: boolean;
+  }>('submit_report_hackerone', {
+    team_handle: teamHandle,
+    title,
+    markdown,
+    severity_rating: severityRating,
+    attachment_paths: attachmentPaths,
+  });
 }
 
-/** Pilih lampiran lewat dialog sistem. DITUNDA di Tauri (T8). */
+/** Pilih lampiran lewat dialog sistem. */
 export async function pickAttachments(): Promise<{
   ok: boolean;
   cancelled?: boolean;
@@ -344,7 +372,12 @@ export async function pickAttachments(): Promise<{
   skipped: Array<{ name: string; reason: string }>;
 }> {
   if (getBridgeKind() === 'electron') return electronApi().pickAttachments();
-  throw tauriNotAvailable('pickAttachments');
+  return invokeCommand<{
+    ok: boolean;
+    cancelled?: boolean;
+    files: ReportAttachment[];
+    skipped: Array<{ name: string; reason: string }>;
+  }>('pick_attachments');
 }
 
 /** Riwayat scan: baca seluruh entri. */
@@ -383,15 +416,18 @@ export async function runScheduleNow(id: string): Promise<FullScanResult> {
   return invokeCommand<FullScanResult>('run_schedule_now', { id });
 }
 
-/** Ekspor riwayat scan ke file CSV. DITUNDA di Tauri (T8). */
+/** Ekspor riwayat scan ke file CSV. */
 export async function exportHistoryCsv(
   scanIds?: string[],
 ): Promise<{ ok: boolean; cancelled?: boolean; path?: string; scans?: number }> {
   if (getBridgeKind() === 'electron') return electronApi().exportHistoryCsv(scanIds);
-  throw tauriNotAvailable('exportHistoryCsv');
+  return invokeCommand<{ ok: boolean; cancelled?: boolean; path?: string; scans?: number }>(
+    'export_history_csv',
+    { scan_ids: scanIds },
+  );
 }
 
-/** Cadangkan semua data ke satu file JSON. DITUNDA di Tauri (T8). */
+/** Cadangkan semua data ke satu file JSON. */
 export async function exportBackup(): Promise<{
   ok: boolean;
   cancelled?: boolean;
@@ -400,10 +436,16 @@ export async function exportBackup(): Promise<{
   warnings?: string[];
 }> {
   if (getBridgeKind() === 'electron') return electronApi().exportBackup();
-  throw tauriNotAvailable('exportBackup');
+  return invokeCommand<{
+    ok: boolean;
+    cancelled?: boolean;
+    path?: string;
+    counts?: { scans: number; schedules: number; programs: number; auditLines: number };
+    warnings?: string[];
+  }>('export_backup');
 }
 
-/** Pulihkan data dari file cadangan. DITUNDA di Tauri (T8). */
+/** Pulihkan data dari file cadangan. */
 export async function importBackup(): Promise<{
   ok: boolean;
   cancelled?: boolean;
@@ -411,16 +453,22 @@ export async function importBackup(): Promise<{
   restored?: { scans: number; schedules: number; programs: number; auditAppended: number };
 }> {
   if (getBridgeKind() === 'electron') return electronApi().importBackup();
-  throw tauriNotAvailable('importBackup');
+  const res = await invokeCommand<{
+    ok: boolean;
+    cancelled?: boolean;
+    errors?: string[];
+    restored?: { scans: number; schedules: number; programs: number; auditAppended: number };
+  }>('import_backup');
+  return translateErrorCodes(res);
 }
 
-/** Ekspor tema aktif ke file JSON. DITUNDA di Tauri (T8). */
+/** Ekspor tema aktif ke file JSON. */
 export async function exportTheme(): Promise<{ ok: boolean; cancelled?: boolean; path?: string }> {
   if (getBridgeKind() === 'electron') return electronApi().exportTheme();
-  throw tauriNotAvailable('exportTheme');
+  return invokeCommand<{ ok: boolean; cancelled?: boolean; path?: string }>('export_theme');
 }
 
-/** Impor file tema. DITUNDA di Tauri (T8). */
+/** Impor file tema. */
 export async function importTheme(): Promise<{
   ok: boolean;
   cancelled?: boolean;
@@ -429,54 +477,61 @@ export async function importTheme(): Promise<{
   path?: string;
 }> {
   if (getBridgeKind() === 'electron') return electronApi().importTheme();
-  throw tauriNotAvailable('importTheme');
+  const res = await invokeCommand<{
+    ok: boolean;
+    cancelled?: boolean;
+    errors?: string[];
+    settings?: AppSettings;
+    path?: string;
+  }>('import_theme');
+  return translateErrorCodes(res);
 }
 
-/** Ekspor laporan ke file (md/pdf). DITUNDA di Tauri (T8). */
+/** Ekspor laporan ke file (md/pdf). */
 export async function exportReport(payload: {
   markdown: string;
   title: string;
   format: 'md' | 'pdf';
 }): Promise<{ ok: boolean; cancelled?: boolean; path?: string }> {
   if (getBridgeKind() === 'electron') return electronApi().exportReport(payload);
-  throw tauriNotAvailable('exportReport');
+  return invokeCommand<{ ok: boolean; cancelled?: boolean; path?: string }>('export_report', { payload });
 }
 
-/** Status pembaruan aplikasi. DITUNDA di Tauri (T8). */
+/** Status pembaruan aplikasi. */
 export async function getUpdateState(): Promise<UpdateState> {
   if (getBridgeKind() === 'electron') return electronApi().getUpdateState();
-  throw tauriNotAvailable('getUpdateState');
+  return invokeCommand<UpdateState>('get_update_state');
 }
 
-/** Periksa pembaruan. DITUNDA di Tauri (T8). */
+/** Periksa pembaruan. */
 export async function checkForUpdates(): Promise<UpdateState> {
   if (getBridgeKind() === 'electron') return electronApi().checkForUpdates();
-  throw tauriNotAvailable('checkForUpdates');
+  return invokeCommand<UpdateState>('check_for_updates');
 }
 
-/** Unduh pembaruan. DITUNDA di Tauri (T8). */
+/** Unduh pembaruan. */
 export async function downloadUpdate(): Promise<UpdateState> {
   if (getBridgeKind() === 'electron') return electronApi().downloadUpdate();
-  throw tauriNotAvailable('downloadUpdate');
+  return invokeCommand<UpdateState>('download_update');
 }
 
-/** Instal pembaruan. DITUNDA di Tauri (T8). */
+/** Instal pembaruan. */
 export async function installUpdate(): Promise<{ ok: boolean }> {
   if (getBridgeKind() === 'electron') return electronApi().installUpdate();
-  throw tauriNotAvailable('installUpdate');
+  return invokeCommand<{ ok: boolean }>('install_update');
 }
 
 /**
- * Subscribe ke perubahan status pembaruan. Di mode Tauri mengembalikan
- * unsubscribe no-op (bukan throw) — App.tsx memanggilnya di useEffect
- * tanpa try/catch, jadi throw akan merusak setup effect.
+ * Subscribe ke perubahan status pembaruan — event
+ * `bounty:update-status` yang di-emit command update Rust setiap
+ * status berubah (T8; sebelumnya no-op di mode Tauri).
  */
 export function onUpdateStatus(cb: (state: UpdateState) => void): () => void {
   if (getBridgeKind() === 'electron') return electronApi().onUpdateStatus(cb);
-  return () => undefined;
+  return tauriListen<UpdateState>('bounty:update-status', cb);
 }
 
-/** Info audit log. DITUNDA di Tauri (T8). */
+/** Info audit log. */
 export async function getAuditLogInfo(): Promise<{
   lines: number;
   firstTs: string | null;
@@ -484,37 +539,49 @@ export async function getAuditLogInfo(): Promise<{
   skipped: number;
 }> {
   if (getBridgeKind() === 'electron') return electronApi().getAuditLogInfo();
-  throw tauriNotAvailable('getAuditLogInfo');
+  return invokeCommand<{
+    lines: number;
+    firstTs: string | null;
+    lastTs: string | null;
+    skipped: number;
+  }>('get_audit_log_info');
 }
 
-/** Ekspor audit log (JSONL/CSV). DITUNDA di Tauri (T8). */
+/** Ekspor audit log (JSONL/CSV). */
 export async function exportAuditLog(
   format: 'jsonl' | 'csv',
 ): Promise<{ ok: boolean; cancelled?: boolean; path?: string; lines?: number; skipped?: number }> {
   if (getBridgeKind() === 'electron') return electronApi().exportAuditLog(format);
-  throw tauriNotAvailable('exportAuditLog');
+  return invokeCommand<{ ok: boolean; cancelled?: boolean; path?: string; lines?: number; skipped?: number }>(
+    'export_audit_log',
+    { format },
+  );
 }
 
-/** Laporan HackerOne yang diimpor. DITUNDA di Tauri (T8). */
+/** Laporan HackerOne yang diimpor. */
 export async function getHackerOneReports(): Promise<HackerOneReportsFile> {
   if (getBridgeKind() === 'electron') return electronApi().getHackerOneReports();
-  throw tauriNotAvailable('getHackerOneReports');
+  return invokeCommand<HackerOneReportsFile>('get_hackerone_reports');
 }
 
-/** Impor laporan HackerOne. DITUNDA di Tauri (T8). */
+/** Impor laporan HackerOne. */
 export async function importHackerOneReports(): Promise<{
   ok: boolean;
   importedAt: number | null;
   reports: HackerOneReportsFile['reports'];
 }> {
   if (getBridgeKind() === 'electron') return electronApi().importHackerOneReports();
-  throw tauriNotAvailable('importHackerOneReports');
+  return invokeCommand<{
+    ok: boolean;
+    importedAt: number | null;
+    reports: HackerOneReportsFile['reports'];
+  }>('import_hackerone_reports');
 }
 
-/** Buka laporan HackerOne di browser. DITUNDA di Tauri (T8). */
+/** Buka laporan HackerOne di browser. */
 export async function openHackerOneReport(url: string): Promise<{ ok: boolean }> {
   if (getBridgeKind() === 'electron') return electronApi().openHackerOneReport(url);
-  throw tauriNotAvailable('openHackerOneReport');
+  return invokeCommand<{ ok: boolean }>('open_hackerone_report', { url });
 }
 
 /** Jawab dialog persetujuan yang sedang tampil. */

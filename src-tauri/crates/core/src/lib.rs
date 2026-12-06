@@ -17,15 +17,21 @@
 
 pub mod agents;
 pub mod audit;
+pub mod audit_export;
+pub mod backup;
+pub mod csv_export;
+pub mod hackerone;
 pub mod keyvault;
 pub mod llm;
 pub mod mcp;
+pub mod pdf;
 pub mod pipeline;
 pub mod scope;
 pub mod settings;
 pub mod stores;
 #[cfg(test)]
 pub mod test_support;
+pub mod theme_file;
 pub mod tools;
 pub mod validate;
 pub mod validators;

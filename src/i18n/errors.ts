@@ -77,6 +77,7 @@ export type ErrorCode =
   | 'report.invalidLength'
   | 'report.invalidArgs'
   | 'report.invalidFormat'
+  | 'report.pdfFailed'
   | 'h1.invalidCredsType'
   | 'h1.invalidUsername'
   | 'h1.invalidToken'
@@ -280,6 +281,7 @@ const ID: Record<ErrorCode, string> = {
   'report.invalidLength': 'Laporan tidak valid (50–100.000 karakter).',
   'report.invalidArgs': 'export-report: argumen tidak valid.',
   'report.invalidFormat': 'export-report: format harus "md" atau "pdf".',
+  'report.pdfFailed': 'Gagal membuat PDF laporan.',
   'h1.invalidCredsType': 'Username + API token wajib string.',
   'h1.invalidUsername': 'API username HackerOne tidak valid.',
   'h1.invalidToken': 'API token HackerOne tidak valid (panjang 8–512).',
@@ -475,6 +477,7 @@ const EN: Record<ErrorCode, string> = {
   'report.invalidLength': 'Invalid report (50–100,000 characters).',
   'report.invalidArgs': 'export-report: invalid arguments.',
   'report.invalidFormat': 'export-report: format must be "md" or "pdf".',
+  'report.pdfFailed': 'Failed to generate the report PDF.',
   'h1.invalidCredsType': 'Username + API token must be strings.',
   'h1.invalidUsername': 'Invalid HackerOne API username.',
   'h1.invalidToken': 'Invalid HackerOne API token (length 8–512).',

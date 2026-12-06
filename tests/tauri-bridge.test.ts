@@ -462,10 +462,10 @@ describe('bridge T7: jalur Tauri — kontrak invoke command pipeline', () => {
     await expect(getHackerOneStatus()).resolves.toEqual({ configured: false, username: null });
   });
 
-  it('operasi tunda melempar kode tauri.notAvailable di mode Tauri', async () => {
-    await expect(exportScope()).rejects.toMatchObject({ code: 'tauri.notAvailable' });
-    await expect(exportScope()).rejects.toThrow('belum tersedia di aplikasi Tauri');
-    expect(invokeMock).not.toHaveBeenCalled();
+  it('operasi yang dulu ditunda (T7) kini invoke nyata di mode Tauri (T8)', async () => {
+    invokeMock.mockResolvedValue({ ok: true, path: '/tmp/scope.json' });
+    await expect(exportScope()).resolves.toEqual({ ok: true, path: '/tmp/scope.json' });
+    expect(invokeMock).toHaveBeenCalledWith('export_scope');
   });
 
   it('langganan event Tauri memakai listen() dengan nama event yang benar', () => {
@@ -483,9 +483,282 @@ describe('bridge T7: jalur Tauri — kontrak invoke command pipeline', () => {
     expect(typeof offStatus).toBe('function');
   });
 
-  it('onUpdateStatus di Tauri mengembalikan unsubscribe no-op (tidak throw)', () => {
-    expect(() => onUpdateStatus(() => undefined)).not.toThrow();
-    expect(onUpdateStatus(() => undefined)()).toBeUndefined();
+  it('onUpdateStatus di Tauri memakai listen() (T8 — dulu unsubscribe no-op)', () => {
+    const unlisten = vi.fn();
+    listenMock.mockResolvedValue(unlisten);
+    const off = onUpdateStatus(() => undefined);
+    expect(listenMock).toHaveBeenCalledWith('bounty:update-status', expect.any(Function));
+    expect(typeof off).toBe('function');
+  });
+});
+
+// ---------- T8: dialog file + HackerOne + update + notifikasi ----------
+
+import {
+  checkForUpdates,
+  downloadUpdate,
+  exportAuditLog,
+  exportBackup,
+  exportHistoryCsv,
+  exportReport,
+  exportTheme,
+  getAuditLogInfo,
+  getHackerOneReports,
+  getNucleiTemplatesStatus,
+  getUpdateState,
+  importBackup,
+  importHackerOneReports,
+  importScope,
+  importTheme,
+  installUpdate,
+  openHackerOneReport,
+  pickAttachments,
+  submitReportHackerOne,
+  updateNucleiTemplates,
+} from '../src/tauri/bridge';
+
+describe('bridge T8: jalur Electron — fungsi baru didelegasikan', () => {
+  const api: Record<string, ReturnType<typeof vi.fn>> = {
+    exportScope: vi.fn(),
+    importScope: vi.fn(),
+    getNucleiTemplatesStatus: vi.fn(),
+    updateNucleiTemplates: vi.fn(),
+    submitReportHackerOne: vi.fn(),
+    pickAttachments: vi.fn(),
+    exportHistoryCsv: vi.fn(),
+    exportBackup: vi.fn(),
+    importBackup: vi.fn(),
+    exportTheme: vi.fn(),
+    importTheme: vi.fn(),
+    exportReport: vi.fn(),
+    getUpdateState: vi.fn(),
+    checkForUpdates: vi.fn(),
+    downloadUpdate: vi.fn(),
+    installUpdate: vi.fn(),
+    onUpdateStatus: vi.fn(),
+    getAuditLogInfo: vi.fn(),
+    exportAuditLog: vi.fn(),
+    getHackerOneReports: vi.fn(),
+    importHackerOneReports: vi.fn(),
+    openHackerOneReport: vi.fn(),
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setElectronApi(api);
+  });
+  afterEach(clearWindow);
+
+  it('dialog file + tema + backup didelegasikan', async () => {
+    api.exportScope.mockResolvedValue({ ok: true, path: '/tmp/scope.json' });
+    await expect(exportScope()).resolves.toEqual({ ok: true, path: '/tmp/scope.json' });
+    api.importScope.mockResolvedValue({ ok: true, scope: { programs: [] } });
+    await expect(importScope()).resolves.toEqual({ ok: true, scope: { programs: [] } });
+    api.exportHistoryCsv.mockResolvedValue({ ok: true, path: '/tmp/r.csv', scans: 2 });
+    await expect(exportHistoryCsv(['a'])).resolves.toEqual({ ok: true, path: '/tmp/r.csv', scans: 2 });
+    expect(api.exportHistoryCsv).toHaveBeenCalledWith(['a']);
+    api.exportBackup.mockResolvedValue({ ok: true, path: '/tmp/b.json', counts: { scans: 1 }, warnings: [] });
+    await expect(exportBackup()).resolves.toEqual({ ok: true, path: '/tmp/b.json', counts: { scans: 1 }, warnings: [] });
+    api.importBackup.mockResolvedValue({ ok: true, restored: { scans: 1 } });
+    await expect(importBackup()).resolves.toEqual({ ok: true, restored: { scans: 1 } });
+    api.exportTheme.mockResolvedValue({ ok: true, path: '/tmp/t.json' });
+    await expect(exportTheme()).resolves.toEqual({ ok: true, path: '/tmp/t.json' });
+    api.importTheme.mockResolvedValue({ ok: true, settings: sampleSettings });
+    await expect(importTheme()).resolves.toEqual({ ok: true, settings: sampleSettings });
+    api.exportReport.mockResolvedValue({ ok: true, path: '/tmp/r.pdf' });
+    await expect(exportReport({ markdown: '# x', title: 'T', format: 'pdf' })).resolves.toEqual({
+      ok: true,
+      path: '/tmp/r.pdf',
+    });
+    expect(api.exportReport).toHaveBeenCalledWith({ markdown: '# x', title: 'T', format: 'pdf' });
+    api.pickAttachments.mockResolvedValue({ ok: true, files: [], skipped: [] });
+    await expect(pickAttachments()).resolves.toEqual({ ok: true, files: [], skipped: [] });
+  });
+
+  it('template Nuclei + audit log didelegasikan', async () => {
+    const status = { bundledCount: 1, officialCount: 2, nucleiAvailable: true };
+    api.getNucleiTemplatesStatus.mockResolvedValue(status);
+    await expect(getNucleiTemplatesStatus()).resolves.toEqual(status);
+    api.updateNucleiTemplates.mockResolvedValue({ ok: true, status, output: 'ok' });
+    await expect(updateNucleiTemplates()).resolves.toEqual({ ok: true, status, output: 'ok' });
+    api.getAuditLogInfo.mockResolvedValue({ lines: 3, firstTs: 't1', lastTs: 't3', skipped: 0 });
+    await expect(getAuditLogInfo()).resolves.toEqual({ lines: 3, firstTs: 't1', lastTs: 't3', skipped: 0 });
+    api.exportAuditLog.mockResolvedValue({ ok: true, path: '/tmp/a.jsonl', lines: 3, skipped: 0 });
+    await expect(exportAuditLog('jsonl')).resolves.toEqual({ ok: true, path: '/tmp/a.jsonl', lines: 3, skipped: 0 });
+    expect(api.exportAuditLog).toHaveBeenCalledWith('jsonl');
+  });
+
+  it('HackerOne + update didelegasikan', async () => {
+    api.submitReportHackerOne.mockResolvedValue({ ok: true, reportId: '1', url: 'https://hackerone.com/reports/1' });
+    await expect(submitReportHackerOne('acme', 'XSS', '# draf', 'high', ['/tmp/a.png'])).resolves.toEqual({
+      ok: true,
+      reportId: '1',
+      url: 'https://hackerone.com/reports/1',
+    });
+    expect(api.submitReportHackerOne).toHaveBeenCalledWith('acme', 'XSS', '# draf', 'high', ['/tmp/a.png']);
+    api.getHackerOneReports.mockResolvedValue({ importedAt: 1, reports: [] });
+    await expect(getHackerOneReports()).resolves.toEqual({ importedAt: 1, reports: [] });
+    api.importHackerOneReports.mockResolvedValue({ ok: true, importedAt: 2, reports: [] });
+    await expect(importHackerOneReports()).resolves.toEqual({ ok: true, importedAt: 2, reports: [] });
+    api.openHackerOneReport.mockResolvedValue({ ok: true });
+    await expect(openHackerOneReport('https://hackerone.com/reports/1')).resolves.toEqual({ ok: true });
+    expect(api.openHackerOneReport).toHaveBeenCalledWith('https://hackerone.com/reports/1');
+    const upd = { status: 'idle', currentVersion: '0.1.0', lastCheckedAt: null };
+    api.getUpdateState.mockResolvedValue(upd);
+    await expect(getUpdateState()).resolves.toEqual(upd);
+    api.checkForUpdates.mockResolvedValue({ ...upd, status: 'available', availableVersion: '0.2.0' });
+    await expect(checkForUpdates()).resolves.toEqual({ ...upd, status: 'available', availableVersion: '0.2.0' });
+    api.downloadUpdate.mockResolvedValue({ ...upd, status: 'downloaded' });
+    await expect(downloadUpdate()).resolves.toEqual({ ...upd, status: 'downloaded' });
+    api.installUpdate.mockResolvedValue({ ok: true });
+    await expect(installUpdate()).resolves.toEqual({ ok: true });
+    const unsub = () => undefined;
+    api.onUpdateStatus.mockReturnValue(unsub);
+    expect(onUpdateStatus(() => undefined)).toBe(unsub);
     expect(listenMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('bridge T8: jalur Tauri — kontrak invoke 21 command baru', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    clearWindow();
+  });
+  afterEach(clearWindow);
+
+  it("exportScope/importScope invoke('export_scope'/'import_scope') tanpa argumen", async () => {
+    invokeMock.mockResolvedValue({ ok: true, path: '/tmp/s.json' });
+    await expect(exportScope()).resolves.toEqual({ ok: true, path: '/tmp/s.json' });
+    expect(invokeMock).toHaveBeenCalledWith('export_scope');
+    invokeMock.mockResolvedValue({ ok: false, cancelled: true });
+    await expect(importScope()).resolves.toEqual({ ok: false, cancelled: true });
+    expect(invokeMock).toHaveBeenCalledWith('import_scope');
+  });
+
+  it("getNucleiTemplatesStatus/updateNucleiTemplates invoke dengan nama yang benar", async () => {
+    invokeMock.mockResolvedValue({ bundledCount: 1 });
+    await expect(getNucleiTemplatesStatus()).resolves.toEqual({ bundledCount: 1 });
+    expect(invokeMock).toHaveBeenCalledWith('get_nuclei_templates_status');
+    invokeMock.mockResolvedValue({ ok: true, status: {}, output: 'ok' });
+    await expect(updateNucleiTemplates()).resolves.toEqual({ ok: true, status: {}, output: 'ok' });
+    expect(invokeMock).toHaveBeenCalledWith('update_nuclei_templates');
+  });
+
+  it("submitReportHackerOne invoke('submit_report_hackerone', snake_case)", async () => {
+    invokeMock.mockResolvedValue({ ok: true, simulated: false, reportId: '7', url: 'u', attachmentIds: [], failedAttachments: [], attachmentsSkipped: false });
+    await expect(submitReportHackerOne('acme', 'XSS', '# draf', 'high', ['/tmp/a.png'])).resolves.toEqual({
+      ok: true, simulated: false, reportId: '7', url: 'u', attachmentIds: [], failedAttachments: [], attachmentsSkipped: false,
+    });
+    expect(invokeMock).toHaveBeenCalledWith('submit_report_hackerone', {
+      team_handle: 'acme',
+      title: 'XSS',
+      markdown: '# draf',
+      severity_rating: 'high',
+      attachment_paths: ['/tmp/a.png'],
+    });
+  });
+
+  it("pickAttachments invoke('pick_attachments') tanpa argumen", async () => {
+    invokeMock.mockResolvedValue({ ok: true, files: [], skipped: [] });
+    await expect(pickAttachments()).resolves.toEqual({ ok: true, files: [], skipped: [] });
+    expect(invokeMock).toHaveBeenCalledWith('pick_attachments');
+  });
+
+  it("exportHistoryCsv invoke('export_history_csv', { scan_ids })", async () => {
+    invokeMock.mockResolvedValue({ ok: true, path: '/tmp/r.csv', scans: 2 });
+    await expect(exportHistoryCsv(['a', 'b'])).resolves.toEqual({ ok: true, path: '/tmp/r.csv', scans: 2 });
+    expect(invokeMock).toHaveBeenCalledWith('export_history_csv', { scan_ids: ['a', 'b'] });
+  });
+
+  it("exportBackup/importBackup invoke; kode error impor diterjemahkan ke Bahasa Indonesia", async () => {
+    invokeMock.mockResolvedValue({ ok: true, path: '/tmp/b.json', counts: { scans: 1, schedules: 0, programs: 0, auditLines: 0 }, warnings: [] });
+    await expect(exportBackup()).resolves.toEqual({
+      ok: true, path: '/tmp/b.json', counts: { scans: 1, schedules: 0, programs: 0, auditLines: 0 }, warnings: [],
+    });
+    expect(invokeMock).toHaveBeenCalledWith('export_backup');
+    invokeMock.mockResolvedValue({ ok: false, errors: ['backup.wrongApp', 'backup.unsupportedVersion'] });
+    const res = await importBackup();
+    expect(res.ok).toBe(false);
+    expect(res.errors).toEqual([
+      'File ini bukan cadangan BountySwarm (app tidak cocok).',
+      'Versi cadangan tidak didukung: {version} (didukung: {supported}).',
+    ]);
+    expect(invokeMock).toHaveBeenCalledWith('import_backup');
+  });
+
+  it("exportTheme/importTheme invoke; kode error impor diterjemahkan", async () => {
+    invokeMock.mockResolvedValue({ ok: true, path: '/tmp/t.json' });
+    await expect(exportTheme()).resolves.toEqual({ ok: true, path: '/tmp/t.json' });
+    expect(invokeMock).toHaveBeenCalledWith('export_theme');
+    invokeMock.mockResolvedValue({ ok: false, errors: ['theme.invalidJson'] });
+    const res = await importTheme();
+    expect(res.ok).toBe(false);
+    expect(res.errors).toEqual(['File tema bukan JSON yang valid.']);
+    expect(invokeMock).toHaveBeenCalledWith('import_theme');
+  });
+
+  it("exportReport invoke('export_report', { payload })", async () => {
+    invokeMock.mockResolvedValue({ ok: true, path: '/tmp/r.md' });
+    await expect(exportReport({ markdown: '# x', title: 'T', format: 'md' })).resolves.toEqual({
+      ok: true,
+      path: '/tmp/r.md',
+    });
+    expect(invokeMock).toHaveBeenCalledWith('export_report', {
+      payload: { markdown: '# x', title: 'T', format: 'md' },
+    });
+  });
+
+  it("update invoke('get_update_state'/'check_for_updates'/'download_update'/'install_update')", async () => {
+    const upd = { status: 'idle', currentVersion: '0.1.0', lastCheckedAt: null };
+    invokeMock.mockResolvedValue(upd);
+    await expect(getUpdateState()).resolves.toEqual(upd);
+    expect(invokeMock).toHaveBeenCalledWith('get_update_state');
+    invokeMock.mockResolvedValue({ ...upd, status: 'checking' });
+    await expect(checkForUpdates()).resolves.toEqual({ ...upd, status: 'checking' });
+    expect(invokeMock).toHaveBeenCalledWith('check_for_updates');
+    invokeMock.mockResolvedValue({ ...upd, status: 'downloading', percent: 50 });
+    await expect(downloadUpdate()).resolves.toEqual({ ...upd, status: 'downloading', percent: 50 });
+    expect(invokeMock).toHaveBeenCalledWith('download_update');
+    invokeMock.mockResolvedValue({ ok: true });
+    await expect(installUpdate()).resolves.toEqual({ ok: true });
+    expect(invokeMock).toHaveBeenCalledWith('install_update');
+  });
+
+  it("onUpdateStatus di Tauri memakai listen('bounty:update-status')", () => {
+    const unlisten = vi.fn();
+    listenMock.mockResolvedValue(unlisten);
+    const cb = vi.fn();
+    const off = onUpdateStatus(cb);
+    expect(listenMock).toHaveBeenCalledWith('bounty:update-status', expect.any(Function));
+    expect(typeof off).toBe('function');
+  });
+
+  it("getAuditLogInfo/exportAuditLog invoke dengan nama + argumen yang benar", async () => {
+    invokeMock.mockResolvedValue({ lines: 5, firstTs: 't1', lastTs: 't5', skipped: 1 });
+    await expect(getAuditLogInfo()).resolves.toEqual({ lines: 5, firstTs: 't1', lastTs: 't5', skipped: 1 });
+    expect(invokeMock).toHaveBeenCalledWith('get_audit_log_info');
+    invokeMock.mockResolvedValue({ ok: true, path: '/tmp/a.csv', lines: 5, skipped: 1 });
+    await expect(exportAuditLog('csv')).resolves.toEqual({ ok: true, path: '/tmp/a.csv', lines: 5, skipped: 1 });
+    expect(invokeMock).toHaveBeenCalledWith('export_audit_log', { format: 'csv' });
+  });
+
+  it("getHackerOneReports/importHackerOneReports/openHackerOneReport invoke dengan nama yang benar", async () => {
+    invokeMock.mockResolvedValue({ importedAt: null, reports: [] });
+    await expect(getHackerOneReports()).resolves.toEqual({ importedAt: null, reports: [] });
+    expect(invokeMock).toHaveBeenCalledWith('get_hackerone_reports');
+    invokeMock.mockResolvedValue({ ok: true, importedAt: 9, reports: [{ id: '1' }] });
+    await expect(importHackerOneReports()).resolves.toEqual({ ok: true, importedAt: 9, reports: [{ id: '1' }] });
+    expect(invokeMock).toHaveBeenCalledWith('import_hackerone_reports');
+    invokeMock.mockResolvedValue({ ok: true });
+    await expect(openHackerOneReport('https://hackerone.com/reports/123')).resolves.toEqual({ ok: true });
+    expect(invokeMock).toHaveBeenCalledWith('open_hackerone_report', { url: 'https://hackerone.com/reports/123' });
+  });
+
+  it('tidak ada lagi operasi yang melempar tauri.notAvailable di mode Tauri', async () => {
+    invokeMock.mockResolvedValue({ ok: true });
+    await expect(exportScope()).resolves.toEqual({ ok: true });
+    invokeMock.mockResolvedValue({ status: 'idle', currentVersion: '0.1.0', lastCheckedAt: null });
+    await expect(getUpdateState()).resolves.toEqual({ status: 'idle', currentVersion: '0.1.0', lastCheckedAt: null });
+    expect(invokeMock).toHaveBeenCalled();
   });
 });

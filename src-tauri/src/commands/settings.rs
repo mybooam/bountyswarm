@@ -22,7 +22,8 @@ pub struct SaveSettingsResponse {
     pub settings: AppSettings,
 }
 
-fn map_settings_error(e: SettingsError) -> CommandError {
+/// Dipakai juga `files_cmds` (impor backup/tema menyimpan settings).
+pub(crate) fn map_settings_error(e: SettingsError) -> CommandError {
     match e {
         SettingsError::Unreadable(detail) => CommandError::coded_params(
             "settings.unreadable",

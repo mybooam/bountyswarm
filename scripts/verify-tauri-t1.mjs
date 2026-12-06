@@ -99,7 +99,7 @@ check('npm: @tauri-apps/cli 2.x sebagai devDependency', cliVersion !== null && c
 check('npm: skrip Electron tidak berubah', pkg.scripts?.dev?.includes('concurrently') && pkg.scripts?.dist?.includes('electron-builder --linux') && pkg.scripts?.['dist:win']?.includes('--win'));
 
 // --- 6. Electron tidak berubah ---
-const allowedPrefixes = ['src-tauri/', 'src/tauri/', 'package.json', 'package-lock.json', 'scripts/verify-tauri-t1.mjs', 'scripts/verify-tauri-t2.mjs', 'scripts/verify-tauri-t3.mjs', 'scripts/verify-tauri-t4.mjs', 'scripts/verify-tauri-t5.mjs', 'scripts/verify-tauri-t6.mjs', 'scripts/verify-tauri-t7.mjs', 'src/ui/App.tsx', 'src/i18n/strings.ts', 'tests/tauri-bridge.test.ts', 'tsconfig.json', 'README.md'];
+const allowedPrefixes = ['src-tauri/', 'src/tauri/', 'package.json', 'package-lock.json', 'scripts/verify-tauri-t1.mjs', 'scripts/verify-tauri-t2.mjs', 'scripts/verify-tauri-t3.mjs', 'scripts/verify-tauri-t4.mjs', 'scripts/verify-tauri-t5.mjs', 'scripts/verify-tauri-t6.mjs', 'scripts/verify-tauri-t7.mjs', 'scripts/verify-tauri-t8.mjs', 'src/ui/App.tsx', 'src/i18n/strings.ts', 'tests/tauri-bridge.test.ts', 'tsconfig.json', 'README.md'];
 let porcelain = '';
 try {
   porcelain = execSync('git status --porcelain', { encoding: 'utf-8', cwd: new URL('../', import.meta.url).pathname });

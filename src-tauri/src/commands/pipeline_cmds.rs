@@ -33,6 +33,7 @@ use super::approval::{
     emit_agent_status, set_agent_status, AgentLlm, TauriEvents, UiApprovalRequester,
 };
 use super::keyvault::OkResponse;
+use super::notifications::notify_scan_completed;
 use super::{lock_or_recover, map_tool_error, AppState, CommandError};
 use bountyswarm_core::pipeline::PreapprovedRequester;
 
@@ -210,12 +211,23 @@ pub async fn run_full_scan(
     let (target, steps) = validate_plan_payload(&plan).map_err(map_tool_error)?;
     let state = state.inner().clone();
     let app2 = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let result = tauri::async_runtime::spawn_blocking(move || {
         run_full_scan_blocking(&app2, &state, &target, &steps, ApprovalMode::Interactive)
     })
     .await
     .map_err(|e| CommandError::raw("scan.failed", format!("Full scan gagal: {e}")))?
-    .map_err(map_tool_error)
+    .map_err(map_tool_error)?;
+    // Notifikasi OS (T8): setelah pipeline sukses, bila diaktifkan
+    // di pengaturan — judul/body sama seperti Electron.
+    notify_scan_completed(
+        &app,
+        &state,
+        &result.target,
+        &result.analysis.findings,
+        false,
+        None,
+    );
+    Ok(result)
 }
 
 /// Jalankan satu langkah tool (menunggu persetujuan Bos di dialog UI).

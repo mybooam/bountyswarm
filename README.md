@@ -1524,6 +1524,158 @@ Yang ditambahkan:
   `cargo test` di verify-tauri-t6/t7 (lock direktori target
   sesaat — lolos saat di-run ulang, sama seperti T6).
 
+## Migrasi Tauri — T8 (Plugin + Dialog File + HackerOne + Update + Notifikasi OS)
+
+**Status: 21 operasi yang ditunda T7 kini punya command Rust +
+bridge nyata — tidak ada lagi stub `tauri.notAvailable` di
+bridge.** Electron tetap tidak berubah dan tetap menjadi aplikasi
+yang berjalan; `cargo check` app crate tetap belum berjalan di
+sandbox (gdk-sys) — command Rust di bawah ini diverifikasi
+STRUKTURAL saja (rustfmt + verify script + kontrak nama/argumen),
+BUKAN ter-compile.
+
+Yang ditambahkan:
+- Plugin (bagian A) — `tauri-plugin-dialog` 2.9.0,
+  `tauri-plugin-notification` 2.8.1, `tauri-plugin-opener`
+  2.7.3, `tauri-plugin-updater` 2.14.1 (ter-resolve via `cargo
+  metadata` terhadap tauri 2.13.0; alasan versi: rilis 2.x
+  terbaru yang kompatibel — tidak ada pin eksplisit karena
+  `cargo metadata` memilih yang terbaru dalam rentang `^2`).
+  Registrasi `.plugin(...)` di `main.rs` (updater memakai
+  `Builder::new().build()`, tiga lainnya `init()`).
+  `src-tauri/capabilities/default.json` berisi keempat izin
+  `default` SAJA (`dialog:default`, `notification:default`,
+  `updater:default`, `opener:default`) — tanpa `*`. Catatan:
+  `opener:default` bawaan plugin juga mencakup
+  `allow-reveal-item-in-dir` + `allow-default-urls`
+  (mailto/tel/http/https) — itu isi set `default` plugin
+  sendiri, bukan izin tambahan yang kami minta; dari Rust kami
+  hanya memanggil `open_url` untuk URL laporan HackerOne yang
+  sudah lolos allowlist.
+- `src-tauri/src/commands/files_cmds.rs` (baru, 11 command) —
+  `export_scope` / `import_scope`, `export_history_csv`
+  (filter `scan_ids`), `export_backup` / `import_backup`,
+  `export_theme` / `import_theme`, `export_report` (md: tulis
+  markdown + newline; pdf: `render_report_pdf` core),
+  `pick_attachments`, `export_audit_log` /
+  `get_audit_log_info`. Dialog via `DialogExt`
+  (`blocking_save_file` / `blocking_pick_file` /
+  `blocking_pick_files` — API diverifikasi dari sumber plugin
+  2.9.0 yang ter-resolve); judul + defaultPath + filter SAMA
+  seperti Electron; batal → `{ok: false, cancelled: true}`.
+  Semua command dialog berjalan di `spawn_blocking`. Impor
+  backup: validasi dulu (semua-atau-tidak-sama-sekali), lalu
+  tulis scope/scans/schedules/settings + append audit (dedupe)
+  + perbarui AppState in-memory (scope, schedules, settings,
+  language) — persis `main.ts` 1060. Impor tema: validasi dulu,
+  lalu `save_settings` dengan field tema + kembalikan settings
+  baru. Impor backup/tema mengembalikan `errors` berisi KODE —
+  bridge menerjemahkannya via `errorMessage()` ke bahasa UI
+  aktif. Judul dialog + alasan skip lampiran + teks notifikasi
+  disalin ke Rust di `commands/texts.rs` (id/en, dari
+  `strings.ts`) karena command Rust tidak bisa memakai `t()`.
+- `src-tauri/src/commands/templates_cmds.rs` (baru, 2 command)
+  — `get_nuclei_templates_status` /
+  `update_nuclei_templates` (runner core T5 + `SystemExec`,
+  single-flight `templates_updating` → `templates.updateInProgress`,
+  audit `templates.updated` / `templates.update_failed`).
+- `src-tauri/src/commands/hackerone_cmds.rs` (baru, 4 command)
+  — `submit_report_hackerone` (kredensial dari KeyVault
+  provider 'hackerone' + `parse_hackerone_credentials`;
+  severity default 'medium'; lampiran dibaca dari path, batas
+  5 × 10 MB; audit `report.submitted` /
+  `attachments_skipped` / `attachments_uploaded`),
+  `get_hackerone_reports` / `import_hackerone_reports`
+  (`list_my_reports` + simpan + audit `hackerone.imported` /
+  `import_failed`), `open_hackerone_report` (allowlist regex
+  PERSIS `^https://hackerone\.com/reports/\d+$` diperiksa di
+  Rust SEBELUM `OpenerExt::open_url`; tidak cocok →
+  `h1.invalidReportUrl`). Semua HTTP core memakai `base_url`
+  kosong (= default api.hackerone.com); app crate TIDAK PERNAH
+  memanggil host itu dari test.
+- `src-tauri/src/commands/update_cmds.rs` (baru, 4 command +
+  `UpdateState`) — `get_update_state` / `check_for_updates` /
+  `download_update` / `install_update` + emit event
+  `bounty:update-status` setiap status berubah. Boss-first:
+  tidak auto-download, tidak auto-install; guard
+  `update.nothingToDownload` / `update.nothingDownloaded`;
+  install → audit `update.installed` lalu `Update::install`
+  (di Windows keluar dari aplikasi setelah installer jalan, di
+  macOS/Linux perlu relaunch). `AppState` diperluas:
+  `update_state` + `pending_update` (objek `Update` hasil
+  check) + `downloaded_update_bytes` (paket terverifikasi
+  tanda tangan).
+- `src-tauri/src/commands/notifications.rs` (baru) —
+  `notify_scan_completed`: judul/body SAMA seperti Electron
+  (kunci `notify.scanTitle` / `notify.scheduledTitle` +
+  `scanBody` + `scanBodyTop`, termasuk prefix jadwal),
+  ditampilkan hanya bila `settings.notificationsEnabled`;
+  dipanggil SETELAH pipeline sukses dari `run_full_scan`
+  (interaktif), `run_schedule_now`, dan ticker
+  `check_due_schedules` (keduanya terjadwal + nama jadwal).
+  Klik notifikasi → fokus jendela utama via
+  `Notification::on_action` (didaftarkan sekali di `.setup()`
+  `main.rs`; plugin 2.8.1 memang mendukungnya). Gagal tampil
+  bersifat best-effort (scan tetap berhasil).
+- `src/tauri/bridge.ts` — ke-21 fungsi kini invoke nyata
+  (nama command + argumen snake_case mengikuti kontrak T7);
+  `onUpdateStatus` → `listen('bounty:update-status')`;
+  `tauriNotAvailable` DIHAPUS (tidak ada lagi pemakai).
+  `src/ui/App.tsx` TIDAK berubah. Kunci strings
+  `bridge.tauriNotAvailable` tetap ada di `strings.ts`
+  (tidak dipakai lagi — dibiarkan supaya katalog tidak berubah).
+- `tauri.conf.json` — konfigurasi updater: endpoints
+  `https://github.com/mybooam/bountyswarm/releases/latest/download/latest.json`
+  + `pubkey` placeholder `TODO-GENERATE-MINISIGN-PUBKEY-DAN-ISI-DI-SINI`
+  (field `pubkey` WAJIB ada — deserialisasi config plugin
+  gagal bila hilang — jadi placeholder string dipakai sampai
+  kunci asli dibuat; lihat langkah user-side di bawah).
+- Verifikasi: `cargo test -p bountyswarm-core` **337/337**
+  (280 lama + 57 baru core T8: backup 14, theme_file 7,
+  audit_export 6, csv_export 6, hackerone 18, pdf 6), 0
+  warning; `tests/tauri-bridge.test.ts` **16 test baru T8**
+  (kontrak 21 invoke, delegasi Electron, terjemahan kode error
+  impor, `listen` update-status) + 2 test T7 diperbarui ke
+  perilaku baru; Vitest **382/382**; `scripts/verify-tauri-t8.mjs`
+  (plugin + capabilities + 21 kontrak command + argumen +
+  H1/update/notifikasi + 0 stub + cargo test + rustfmt + git);
+  verify fase 10–30 + t1–t7 LULUS (t1–t7 diperbarui mengikuti
+  preseden: allowlist git + verify-tauri-t8.mjs; cek stub tunda
+  di t7 diganti cek invoke T8); `npm run build` lulus; smoke
+  Electron via xvfb lulus (`app.start` baru).
+- **Langkah user-side untuk updater (WAJIB sebelum update live
+  bisa bekerja):** (1) generate signing key: `npx @tauri-apps/cli
+  signer generate -w ~/.tauri/bountyswarm.key` (simpan file
+  `.key` + password-nya di tempat aman — JANGAN commit);
+  (2) isi `pubkey` di `tauri.conf.json` dengan isi file
+  `.key.pub` hasil generate (ganti placeholder TODO); (3) di
+  pipeline rilis, sertakan file updater JSON di SETIAP release
+  GitHub dengan nama `latest.json` (format Tauri v2:
+  `{version, notes, pub_date, platforms: {"windows-x86_64":
+  {signature, url}, "darwin-aarch64": {...},
+  "linux-x86_64": {...}}}` — `signature` = tanda tangan
+  minisign atas artifact, dibuat saat build dengan `--target`
+  + signer; paling mudah memakai `tauri-action` yang
+  menghasilkan `latest.json` otomatis); (4) build rilis dengan
+  `tauri build` (bukan Electron) supaya artifact
+  bertanda tangan. Sampai keempat langkah ini selesai, cek
+  update live TIDAK AKAN bekerja (endpoint 404 / tanda tangan
+  tidak cocok → status 'error') — dan itu perilaku yang benar,
+  bukan bug.
+- Batasan jujur: command Rust T8 BELUM ter-compile di mana pun
+  (app crate tidak bisa `cargo check` di sandbox — gdk-sys;
+  prasyarat Windows belum terverifikasi); update live TIDAK
+  teruji (butuh langkah user-side di atas + rilis bertanda
+  tangan); PDF core BUKAN setara printToPDF Chromium
+  (printpdf 0.8.2: A4, font WinAnsi, bold/italic/code-inline
+  jadi teks polos, link jadi `teks (url)`, karakter non-Latin-1
+  disanitasi — lihat `pdf.rs`); H1 live belum teruji (butuh
+  kredensial asli di mesin Bos); kode error baru
+  `report.pdfFailed` belum ada di katalog `errors.ts`
+  (bridge memakai `message` mentah bila kodenya tidak dikenal);
+  dialog file + notifikasi + opener belum teruji di Windows
+  (butuh run Tauri sungguhan).
+
 ## Menjalankan
 
 ```bash
@@ -1571,4 +1723,4 @@ yang benar, bukan bug. Jalankan `gnome-keyring-daemon --start` dulu.
 28. **Fase 28:** Mode kontras tinggi ✅ — tri-state (Otomatis/Nyala/Mati, mengikuti OS — lihat Fase 30), WCAG AA ≥ 4.5:1 di varian terang+gelap, ikut file tema (lihat § Fase 28)
 29. **Fase 29:** Ukuran font ✅ — 4 preset (14/16/18/20), seluruh huruf ikut skala via rem, ikut settings + backup + file tema (lihat § Fase 29)
 30. **Fase 30:** Deteksi prefers-contrast OS ✅ — kontras tinggi tri-state (Otomatis/Nyala/Mati), mengikuti pengaturan kontras OS secara live, status efektif tampil di Pengaturan (lihat § Fase 30)
-31. **Migrasi Tauri — T1 scaffold ✅ + T2 KeyVault/audit/settings ✅ + T3 wiring IPC settings/KeyVault ✅ + T4 LLM providers + crew ✅ + T5 Executor + tool runners ✅ + T6 MCP server + pipeline ✅ + T7 stores + command pipeline + migrasi App.tsx ✅** — `src-tauri/` + CLI 2.13.0 + `tauri_smoke`; crate `bountyswarm-core` (280 test Rust lulus) dengan KeyVault via keyring, audit 52 event, settings toleran, 20 command Rust (5 T3 + 15 T7) + bridge frontend `src/tauri/bridge.ts` (Electron↔Tauri) + App.tsx sepenuhnya di bridge (66 call-site), provider LLM (ureq rustls, tanpa OpenSSL) + Planner/Analyst/Reporter + Executor approval-first + runner nmap/nuclei/sqlmap (smoke nmap sungguhan lulus di sandbox; nuclei/sqlmap live belum diuji) + server MCP JSON-RPC 2.0 sungguhan di 127.0.0.1:0 (Bearer + approvalToken sekali pakai, diuji lewat HTTP sungguhan) + pipeline full-scan Executor→Analyst→Reporter (scopeGate sebelum approval, preapproved, recorder best-effort) + stores scope/schedules/history di core + ticker jadwal 60 dtk + approval interaktif (event + channel mpsc, timeout 5 menit); Electron tetap yang jalan; `cargo check` app crate belum berjalan di sandbox (system deps tidak bisa diinstal via apt) — lihat § Migrasi Tauri — T1/T2/T3/T4/T5/T6/T7. **T8 (operasi tunda: dialog file/H1/update/notifikasi) belum dimulai.**
+31. **Migrasi Tauri — T1 scaffold ✅ + T2 KeyVault/audit/settings ✅ + T3 wiring IPC settings/KeyVault ✅ + T4 LLM providers + crew ✅ + T5 Executor + tool runners ✅ + T6 MCP server + pipeline ✅ + T7 stores + command pipeline + migrasi App.tsx ✅** — `src-tauri/` + CLI 2.13.0 + `tauri_smoke`; crate `bountyswarm-core` (337 test Rust lulus) dengan KeyVault via keyring, audit 52 event, settings toleran, 41 command Rust (5 T3 + 15 T7 + 21 T8) + bridge frontend `src/tauri/bridge.ts` (Electron↔Tauri) + App.tsx sepenuhnya di bridge (66 call-site), provider LLM (ureq rustls, tanpa OpenSSL) + Planner/Analyst/Reporter + Executor approval-first + runner nmap/nuclei/sqlmap (smoke nmap sungguhan lulus di sandbox; nuclei/sqlmap live belum diuji) + server MCP JSON-RPC 2.0 sungguhan di 127.0.0.1:0 (Bearer + approvalToken sekali pakai, diuji lewat HTTP sungguhan) + pipeline full-scan Executor→Analyst→Reporter (scopeGate sebelum approval, preapproved, recorder best-effort) + stores scope/schedules/history di core + ticker jadwal 60 dtk + approval interaktif (event + channel mpsc, timeout 5 menit); Electron tetap yang jalan; `cargo check` app crate belum berjalan di sandbox (system deps tidak bisa diinstal via apt) — lihat § Migrasi Tauri — T1/T2/T3/T4/T5/T6/T7. **T8 plugin + dialog file + HackerOne + update + notifikasi OS ✅** — 21 command baru (dialog file 11, template Nuclei 2, HackerOne 4, update 4), 0 stub `tauri.notAvailable` tersisa di bridge, plugin dialog 2.9.0 / notification 2.8.1 / opener 2.7.3 / updater 2.14.1 + capabilities `default` + updater endpoints/pubkey placeholder (langkah user-side: signing key minisign + `latest.json` di release — lihat § T8); update live + H1 live + PDF setara printToPDF belum teruji — lihat § Migrasi Tauri — T8.

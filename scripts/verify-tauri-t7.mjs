@@ -56,6 +56,9 @@
  *   `tauri.notAvailable`, di mode Electron tetap mendelegasikan;
  *   onUpdateStatus di Tauri = unsubscribe no-op (bukan throw) supaya
  *   useEffect App.tsx tidak rusak.
+ *   CATATAN T8: penundaan ini SELESAI di T8 — 21 operasi kini invoke
+ *   nyata (cek di bawah diperbarui mengikuti preseden T2–T7); bagian
+ *   header ini dipertahankan sebagai catatan sejarah T7.
  * - BATASAN JUJUR: command Rust TIDAK ter-compile di mana pun (app
  *   crate tidak bisa cargo check di sandbox — gdk-sys); verifikasi di
  *   sini STRUKTURAL saja (rustfmt + grep kontrak + cargo test core).
@@ -346,17 +349,23 @@ const stringsTs = read(join(root, 'src', 'i18n', 'strings.ts'));
 check('C strings: kunci bridge.tauriNotAvailable ada di ID + EN',
   stringsTs.includes("'bridge.tauriNotAvailable': 'Operasi {op} belum tersedia di aplikasi Tauri")
   && stringsTs.includes("'bridge.tauriNotAvailable': 'Operation {op} is not yet available in the Tauri app"));
-const deferredOps = ['exportScope', 'importScope', 'exportHistoryCsv', 'exportBackup', 'importBackup',
-  'exportReport', 'exportTheme', 'importTheme', 'getNucleiTemplatesStatus', 'updateNucleiTemplates',
-  'submitReportHackerOne', 'pickAttachments', 'getHackerOneReports', 'importHackerOneReports',
-  'openHackerOneReport', 'getUpdateState', 'checkForUpdates', 'downloadUpdate', 'installUpdate',
-  'getAuditLogInfo', 'exportAuditLog'];
-const missingStub = deferredOps.filter((op) => !bridgeTs.includes(`export async function ${op}(`)
-  || !bridgeTs.includes('tauriNotAvailable'));
-check(`C bridge: ${deferredOps.length} operasi tunda jadi stub berkode tauri.notAvailable (mode Tauri) + delegasi (mode Electron)`,
-  missingStub.length === 0, missingStub.join(', '));
-check('C bridge: onUpdateStatus di Tauri = unsubscribe no-op (bukan throw) — useEffect App.tsx tanpa try/catch',
-  bridgeTs.includes('return () => undefined;') && bridgeTs.includes('export function onUpdateStatus'));
+// PERUBAHAN T8 (preseden T2–T7): 21 operasi yang dulu stub
+// `tauri.notAvailable` kini invoke nyata ke command Rust T8 —
+// cek stub lama diganti cek invoke (detail di verify-tauri-t8.mjs).
+// Kunci strings `bridge.tauriNotAvailable` tetap ada di strings.ts
+// (tidak dipakai lagi bridge, dibiarkan supaya katalog tidak
+// berubah) — cek di atas tetap berlaku.
+const t8Commands = ['export_scope', 'import_scope', 'export_history_csv', 'export_backup', 'import_backup',
+  'export_report', 'export_theme', 'import_theme', 'get_nuclei_templates_status', 'update_nuclei_templates',
+  'submit_report_hackerone', 'pick_attachments', 'get_hackerone_reports', 'import_hackerone_reports',
+  'open_hackerone_report', 'get_update_state', 'check_for_updates', 'download_update', 'install_update',
+  'get_audit_log_info', 'export_audit_log'];
+const missingInvoke = t8Commands.filter((cmd) => !bridgeTs.includes(`'${cmd}'`));
+check(`C bridge (T8): ${t8Commands.length} operasi dulu-tunda kini invoke nyata (bukan stub tauri.notAvailable)`,
+  missingInvoke.length === 0 && !bridgeTs.includes('tauriNotAvailable'), missingInvoke.join(', '));
+check('C bridge (T8): onUpdateStatus di Tauri → listen bounty:update-status (bukan no-op)',
+  bridgeTs.includes("tauriListen<UpdateState>('bounty:update-status', cb)")
+  && bridgeTs.includes('export function onUpdateStatus'));
 
 // --- 13. cargo test core hijau ≥ 280 (249 lama + ≥ 31 baru T7) + 0 warning ---
 const cargoEnv = { ...process.env, PATH: `${join(homedir(), '.cargo', 'bin')}${delimiter}${process.env.PATH ?? ''}` };
@@ -394,7 +403,8 @@ const allowedPaths = [
   'src-tauri/', 'src/tauri/bridge.ts', 'src/ui/App.tsx', 'src/i18n/strings.ts',
   'tests/tauri-bridge.test.ts', 'scripts/verify-tauri-t1.mjs', 'scripts/verify-tauri-t2.mjs',
   'scripts/verify-tauri-t3.mjs', 'scripts/verify-tauri-t4.mjs', 'scripts/verify-tauri-t5.mjs',
-  'scripts/verify-tauri-t6.mjs', 'scripts/verify-tauri-t7.mjs', 'README.md', 'package.json',
+  'scripts/verify-tauri-t6.mjs', 'scripts/verify-tauri-t7.mjs', 'scripts/verify-tauri-t8.mjs',
+  'README.md', 'package.json',
 ];
 let porcelain = '';
 try {

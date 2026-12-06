@@ -2,7 +2,8 @@
 //
 // Electron tetap menjadi aplikasi yang berjalan; backend Tauri ini
 // diisi per-fase (T1: scaffold + smoke command; T3: command settings
-// + KeyVault; T7: command pipeline + stores + MCP server + ticker).
+// + KeyVault; T7: command pipeline + stores + MCP server + ticker;
+// T8: dialog file + HackerOne + update + notifikasi OS + plugin).
 //
 // CATATAN JUJUR: app crate tidak bisa di-`cargo check` di sandbox
 // (gdk-sys, batasan T1) — command di sini belum teruji compile/run.
@@ -19,6 +20,7 @@ use bountyswarm_core::mcp::{
 use commands::AppState;
 use serde_json::json;
 use tauri::Manager;
+use tauri_plugin_notification::NotificationExt;
 
 #[tauri::command]
 fn tauri_smoke() -> String {
@@ -27,6 +29,12 @@ fn tauri_smoke() -> String {
 
 fn main() {
     tauri::Builder::default()
+        // Plugin T8 (dialog file, notifikasi OS, updater, opener) —
+        // izin minimum di `src-tauri/capabilities/default.json`.
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             // Direktori data aplikasi (setara `app.getPath('userData')`
             // di Electron). Settings + scope + schedules dimuat di sini;
@@ -34,6 +42,24 @@ fn main() {
             // audit.
             let user_data_dir = app.path().app_data_dir()?;
             let state = Arc::new(AppState::new(user_data_dir.clone()));
+            // Versi aplikasi untuk `UpdateState.current_version`.
+            {
+                let version = app.package_info().version.to_string();
+                let mut update_state = commands::lock_or_recover(&state.update_state);
+                update_state.current_version = version;
+            }
+            // Klik notifikasi → fokus jendela utama (port
+            // `note.on('click', ...)` Electron; plugin 2.8.1
+            // melaporkan tap lewat `Notification::on_action`).
+            {
+                let handle = app.handle().clone();
+                let _ = handle.notification().on_action(move |_| {
+                    if let Some(window) = handle.get_webview_window("main") {
+                        let _ = window.unminimize();
+                        let _ = window.focus();
+                    }
+                });
+            }
             // Start server MCP lokal (T7): bind 127.0.0.1 port ephemeral,
             // bearer token acak per-launch (di memori saja), ApprovalStore
             // yang SAMA dengan yang dipakai pipeline — persis Electron
@@ -106,6 +132,27 @@ fn main() {
             commands::stores_cmds::run_schedule_now,
             commands::stores_cmds::get_scan_history,
             commands::stores_cmds::delete_scan,
+            commands::files_cmds::export_scope,
+            commands::files_cmds::import_scope,
+            commands::files_cmds::export_history_csv,
+            commands::files_cmds::export_backup,
+            commands::files_cmds::import_backup,
+            commands::files_cmds::export_theme,
+            commands::files_cmds::import_theme,
+            commands::files_cmds::export_report,
+            commands::files_cmds::pick_attachments,
+            commands::files_cmds::export_audit_log,
+            commands::files_cmds::get_audit_log_info,
+            commands::templates_cmds::get_nuclei_templates_status,
+            commands::templates_cmds::update_nuclei_templates,
+            commands::hackerone_cmds::submit_report_hackerone,
+            commands::hackerone_cmds::get_hackerone_reports,
+            commands::hackerone_cmds::import_hackerone_reports,
+            commands::hackerone_cmds::open_hackerone_report,
+            commands::update_cmds::get_update_state,
+            commands::update_cmds::check_for_updates,
+            commands::update_cmds::download_update,
+            commands::update_cmds::install_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running BountySwarm (Tauri)");

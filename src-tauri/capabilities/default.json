@@ -1,0 +1,1 @@
+{"$schema":"https://schema.tauri.app/config/2","description":"Izin minimum BountySwarm (T8): dialog file sistem, notifikasi OS, updater, dan opener — masing-masing memakai permission set `default` pluginnya, tanpa `*`.","identifier":"default","permissions":["dialog:default","notification:default","updater:default","opener:default"],"windows":["main"]}

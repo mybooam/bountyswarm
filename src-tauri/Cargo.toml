@@ -30,3 +30,10 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Dipakai command T7 (bearer token MCP + requestId persetujuan).
 rand = "0.9"
+# Dipakai command T8 (dialog file sistem, notifikasi OS, updater,
+# opener) — plugin resmi Tauri 2.x, versi ter-resolve via cargo
+# metadata (lihat README § T8).
+tauri-plugin-dialog = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-updater = "2"
+tauri-plugin-opener = "2"

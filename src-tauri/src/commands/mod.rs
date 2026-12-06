@@ -1,4 +1,5 @@
-//! Command Tauri — Fase T3 (settings + KeyVault), T7 (pipeline + stores).
+//! Command Tauri — Fase T3 (settings + KeyVault), T7 (pipeline + stores),
+//! T8 (dialog file, HackerOne, update, notifikasi OS).
 //!
 //! Thin wrapper di atas `bountyswarm-core`: TIDAK ADA logika validasi
 //! atau penyimpanan yang diduplikasi di sini. Semua aturan (provider
@@ -35,12 +36,21 @@ use serde::Serialize;
 use serde_json::json;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use tauri_plugin_updater::Update;
+
+use self::update_cmds::UpdateState;
 
 pub mod approval;
+pub mod files_cmds;
+pub mod hackerone_cmds;
 pub mod keyvault;
+pub mod notifications;
 pub mod pipeline_cmds;
 pub mod settings;
 pub mod stores_cmds;
+pub mod templates_cmds;
+pub mod texts;
+pub mod update_cmds;
 
 /// Status agen — port `agentStatus` di `electron/main.ts`. Nilai
 /// `'idle' | 'working' | 'waiting-approval' | 'done'`, sama dengan
@@ -95,6 +105,15 @@ pub struct PendingApproval {
 ///   `pendingApproval` di Electron).
 /// - `mcp_server`: handle server MCP — disimpan di sini supaya hidup
 ///   selama aplikasi berjalan (drop → server berhenti).
+/// - `templates_updating`: single-flight unduh template Nuclei (port
+///   `templatesUpdating` di Electron — T8).
+/// - `update_state`: status pembaruan aplikasi (port `updateState` di
+///   Electron — T8); `current_version` diisi `.setup()` dari
+///   `package_info`.
+/// - `pending_update`: update yang diumumkan `check_for_updates`
+///   (dipakai `download_update` / `install_update` — T8).
+/// - `downloaded_update_bytes`: paket update yang sudah diunduh +
+///   terverifikasi tanda tangannya (dipakai `install_update` — T8).
 pub struct AppState {
     pub user_data_dir: PathBuf,
     pub settings: Mutex<AppSettings>,
@@ -108,6 +127,10 @@ pub struct AppState {
     pub agent_status: Mutex<AgentStatusMap>,
     pub pending_approval: Mutex<Option<PendingApproval>>,
     pub mcp_server: Mutex<Option<McpServerHandle>>,
+    pub templates_updating: Mutex<bool>,
+    pub update_state: Mutex<UpdateState>,
+    pub pending_update: Mutex<Option<Update>>,
+    pub downloaded_update_bytes: Mutex<Option<Vec<u8>>>,
 }
 
 impl AppState {
@@ -165,6 +188,10 @@ impl AppState {
             agent_status: Mutex::new(AgentStatusMap::default()),
             pending_approval: Mutex::new(None),
             mcp_server: Mutex::new(None),
+            templates_updating: Mutex::new(false),
+            update_state: Mutex::new(UpdateState::initial(String::new())),
+            pending_update: Mutex::new(None),
+            downloaded_update_bytes: Mutex::new(None),
         }
     }
 }

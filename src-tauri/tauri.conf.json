@@ -30,5 +30,13 @@
   },
   "identifier": "id.mybooam.bountyswarm",
   "productName": "BountySwarm",
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "plugins": {
+    "updater": {
+      "endpoints": [
+        "https://github.com/mybooam/bountyswarm/releases/latest/download/latest.json"
+      ],
+      "pubkey": "TODO-GENERATE-MINISIGN-PUBKEY-DAN-ISI-DI-SINI"
+    }
+  }
 }

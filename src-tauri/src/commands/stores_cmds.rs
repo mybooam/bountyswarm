@@ -31,6 +31,7 @@ use serde::Serialize;
 use serde_json::json;
 use tauri::{AppHandle, Manager, State};
 
+use super::notifications::notify_scan_completed;
 use super::pipeline_cmds::run_full_scan_blocking;
 use super::{lock_or_recover, map_tool_error, now_millis, AppState, CommandError};
 
@@ -225,6 +226,16 @@ pub async fn run_schedule_now(
     .await
     .map_err(|e| CommandError::raw("schedule.runFailed", format!("Run jadwal gagal: {e}")))?
     .map_err(map_tool_error)?;
+    // Notifikasi OS (T8): run terjadwal — judul terjadwal + prefix
+    // nama jadwal, seperti Electron.
+    notify_scan_completed(
+        &app,
+        &state,
+        &result.target,
+        &result.analysis.findings,
+        true,
+        Some(&sched.name),
+    );
     // Majukan jadwal (setelah run berhasil — sama seperti Electron).
     let now_ms = now_millis();
     {
@@ -343,6 +354,16 @@ pub fn check_due_schedules(app: &AppHandle) {
             },
         ) {
             Ok(result) => {
+                // Notifikasi OS (T8): run terjadwal dari ticker —
+                // jalur yang sama seperti run_schedule_now.
+                notify_scan_completed(
+                    app,
+                    &state,
+                    &result.target,
+                    &result.analysis.findings,
+                    true,
+                    Some(&sched.name),
+                );
                 audit(
                     &state.user_data_dir,
                     AuditEvent::ScheduleRan,
