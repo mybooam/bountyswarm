@@ -32,6 +32,16 @@
  * 6. E0599 — `window.focus()` tidak ada di `WebviewWindow` Tauri 2.
  *    Perbaikan: `window.set_focus()`.
  *
+ * Gelombang kedua (ditemukan saat re-run `tauri:dev` setelah 8 error
+ * pertama diperbaiki — borrowck baru berjalan setelah import ter-resolve):
+ * 7. E0382 ×2 — borrow of moved value di `pipeline_cmds.rs`:
+ *    `text` (String) dipindah ke closure `spawn_blocking` lalu dipakai
+ *    lagi di audit (baris 161); `state` (Arc) dipindah ke closure lalu
+ *    dipakai lagi di `notify_scan_completed` (baris 225). Perbaikan:
+ *    clone untuk closure (`planned_text = text.clone()`,
+ *    `state2 = Arc::clone(&state)`), nilai asli tetap untuk pemakaian
+ *    sesudahnya. Persis saran compiler.
+ *
  * Batasan jujur (seperti T1–T8): app crate TIDAK BISA di-`cargo check`
  * di sandbox (gdk-sys). Script ini memeriksa perbaikan secara
  * struktural + gate yang BISA jalan di sandbox; pembuktian nyata
@@ -214,6 +224,16 @@ check('git: hanya file T9fix yang berubah', outside.length === 0, outside.join('
 check('git: tidak ada file electron/ yang berubah', !changedPaths.some((p) => p.startsWith('electron/')), changedPaths.filter((p) => p.startsWith('electron/')).join(', '));
 check('git: App.tsx TIDAK berubah', !changedPaths.includes('src/ui/App.tsx'), changedPaths.filter((p) => p === 'src/ui/App.tsx').join(', '));
 check('git: catatan desain TIDAK berubah', !changedPaths.includes('docs/ui-ux-redesign-note.md'), changedPaths.filter((p) => p === 'docs/ui-ux-redesign-note.md').join(', '));
+
+// --- 12. E0382: clone untuk closure spawn_blocking (gelombang kedua) ---
+check('12 borrow: execute_command meng-clone text untuk closure planner (planned_text)',
+  pipeCmds.includes('let planned_text = text.clone();')
+  && pipeCmds.includes('run_planner_task(&planned_text, &llm)')
+  && !pipeCmds.includes('run_planner_task(&text, &llm)'));
+check('12 borrow: run_full_scan meng-clone Arc state untuk closure (state2)',
+  pipeCmds.includes('let state2 = Arc::clone(&state);')
+  && pipeCmds.includes('run_full_scan_blocking(&app2, &state2,')
+  && pipeCmds.includes('notify_scan_completed(\n        &app,\n        &state,'));
 
 if (failures > 0) {
   console.error(`\n${failures} pemeriksaan Tauri T9fix GAGAL.`);

@@ -142,9 +142,12 @@ pub async fn execute_command(
     set_agent_status(&state, "planner", "working");
     emit_agent_status(&app, &state);
     let dir = user_data_dir.clone();
+    // `text` masih dipakai lagi di bawah (audit PlannerPlanCreated),
+    // jadi closure spawn_blocking mendapat salinannya sendiri.
+    let planned_text = text.clone();
     let planned = tauri::async_runtime::spawn_blocking(move || {
         let llm = AgentLlm::new(AgentId::Planner, &dir);
-        run_planner_task(&text, &llm)
+        run_planner_task(&planned_text, &llm)
     })
     .await
     .map_err(|e| CommandError::raw("planner.failed", format!("Planner gagal: {e}")))?;
@@ -212,8 +215,11 @@ pub async fn run_full_scan(
     let (target, steps) = validate_plan_payload(&plan).map_err(map_tool_error)?;
     let state = state.inner().clone();
     let app2 = app.clone();
+    // `state` (Arc) masih dipakai lagi di bawah (notify_scan_completed),
+    // jadi closure spawn_blocking mendapat clone Arc-nya sendiri.
+    let state2 = Arc::clone(&state);
     let result = tauri::async_runtime::spawn_blocking(move || {
-        run_full_scan_blocking(&app2, &state, &target, &steps, ApprovalMode::Interactive)
+        run_full_scan_blocking(&app2, &state2, &target, &steps, ApprovalMode::Interactive)
     })
     .await
     .map_err(|e| CommandError::raw("scan.failed", format!("Full scan gagal: {e}")))?
