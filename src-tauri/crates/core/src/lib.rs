@@ -19,6 +19,9 @@ pub mod agents;
 pub mod audit;
 pub mod keyvault;
 pub mod llm;
+pub mod mcp;
+pub mod pipeline;
+pub mod scope;
 pub mod settings;
 #[cfg(test)]
 pub mod test_support;

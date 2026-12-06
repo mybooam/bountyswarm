@@ -1249,6 +1249,141 @@ cargo test -p bountyswarm-core   # dari src-tauri/; cargo harus di PATH
 npm run verify:tauri-t5          # executor + runners + paritas + git
 ```
 
+## Migrasi Tauri — T6 (MCP Server + Pipeline Full-Scan)
+
+**Status: server MCP JSON-RPC 2.0 sungguhan + pipeline full-scan
+selesai di `bountyswarm-core` — server HTTP di 127.0.0.1:0 dengan
+Bearer + approvalToken sekali pakai, client MCP, scope minimal,
+dan pipeline Executor → Analyst → Reporter dengan semua efek
+samping di-inject lewat trait. Server + client diuji melawan
+server HTTP SUNGGUHAN di sandbox (401/404/-32700/413, token
+sekali pakai lewat HTTP).** Electron tetap tidak berubah dan
+tetap menjadi aplikasi yang berjalan.
+
+Yang ditambahkan:
+- `src-tauri/crates/core/src/mcp/approvals.rs` —
+  `ApprovalStore` + `stable_stringify` persis TS: token 32 byte
+  acak hex (crate `rand`), hash SHA-256 dari args yang
+  kuncinya diurutkan (crate `sha2`), TTL default 10 menit,
+  sekali pakai (`used`), `prune`. Token TIDAK PERNAH ditulis
+  ke audit/log.
+- `src-tauri/crates/core/src/mcp/server.rs` — server JSON-RPC
+  2.0 di atas `tiny_http` (pure Rust, sinkron, tanpa dependensi
+  sistem): bind HANYA `127.0.0.1:0`, Bearer wajib (tanpa/salah
+  → 401), hanya POST `/mcp` (selain itu 404), method
+  `initialize` (protocolVersion `2024-11-05`, serverInfo
+  `bountyswarm-mcp` `0.5.0`), `tools/list` (3 tool +
+  description + inputSchema verbatim server.ts), `tools/call`
+  (tool tak dikenal → -32602; approvalToken hilang/bukan
+  string → -32602; argumen tidak valid → -32602 + data
+  `{errorCode, params}`; approval gagal → -32602 dan tool
+  TIDAK jalan; sukses → result `content:[{type:'text'}]`;
+  error tool → result `isError:true` + JSON
+  `{error, code, params}`), body bukan JSON → -32700,
+  request tanpa jsonrpc 2.0/method → -32600, method tak dikenal
+  → -32601, body maks 1 MB. Runner di-inject lewat
+  `RunToolFn` (default-nya runner T5 sungguhan); per-request
+  thread (tool bisa jalan menit-an); `start/stop` bersih
+  (`recv_timeout` 50 ms + join). Server tidak memanggil audit
+  sama sekali.
+- `src-tauri/crates/core/src/mcp/client.rs` —
+  `callMcpTool` + `listMcpTools` via `ureq` (tanpa fitur
+  `json` — pola `llm/http.rs` T4, body dikirim sebagai
+  string): fetch gagal → `mcp.unreachable`, 401 →
+  `mcp.unauthorized`, `data.errorCode` → kode itu diteruskan,
+  `content[0].text` bukan string → `mcp.noContent`, JSON
+  rusak → `mcp.nonJson`, list gagal → `mcp.listFailed`;
+  id request UUID v4; timeout total 660 dtk (lebih panjang
+  dari sqlmap 300 dtk).
+- `src-tauri/crates/core/src/scope.rs` — port minimal
+  `src/scope/scope.ts`: `ProgramScope`/`ScopeFile` +
+  `check_scope` (localhost + IP privat SELALU in scope;
+  `*.example.com` cocok subdomain termasuk dalam, BUKAN
+  apex) + `hostOfTarget` + `validate_scope_file` (kode error
+  sama persis). TIDAK ada load/save `scope.json` — pipeline
+  menerima daftar programs sebagai parameter; store file jadi
+  fase lain.
+- `src-tauri/crates/core/src/pipeline.rs` —
+  `run_scan_pipeline` + `request_tool_run` + `validate_plan_payload`
+  persis `electron/main.ts`: guard single-flight
+  (`scan.alreadyRunning`), butuh `mcpUrl` (`mcp.notRunning`),
+  per tool step scopeGate DULU (di luar scope → `denied` +
+  audit `tool.blocked_out_of_scope` + lanjut, TANPA minta
+  persetujuan), `runExecutorStep` + audit hasil yang sama,
+  stage events executor→analyst→reporter→done, Analyst
+  (`analyst.completed`) → Reporter (`reporter.completed`),
+  rekam riwayat BEST-EFFORT (gagal catat → audit
+  `scan.record_failed`, scan tetap sukses; record berisi
+  id/createdAt/target/program/scheduleId/source/steps/findings
+  slim/discarded/reportMarkdown), mode preapproved
+  (`PreapprovedRequester`: token diterbitkan langsung dari
+  ApprovalStore, audit `approval.granted {preapproved:true}`),
+  `validate_plan_payload` (maks 10 step, `requiresApproval`
+  dipaksa true, templates nuclei dibersihkan dari `..`),
+  `request_tool_run` satu langkah (tool tak dikenal →
+  `toolrun.unknownTool`, target invalid, scope ditolak
+  SEBELUM approval, single-flight approval
+  `approval.pendingExists`). Semua efek samping di-inject:
+  `ExecutorDeps` (T5, dipakai ulang), `LlmGenerate` (T4),
+  `PipelineEvents`, `ScanRecorder`, `ApprovalRequester`
+  (implementasi dialog UI interaktif tinggal di app crate),
+  `McpExecutorDeps` (approval via requester + `call_mcp_tool`,
+  pemetaan hasil per tool). Error membawa KODE string.
+- `scripts/verify-tauri-t6.mjs` — pemeriksaan: modul
+  mcp/pipeline/scope ada, ApprovalStore (32 byte, SHA-256,
+  sekali pakai, TTL 10 menit), server (bind 127.0.0.1:0,
+  Bearer, kode JSON-RPC, 1 MB, approval sebelum tool),
+  client (pemetaan error), scope, pipeline (single-flight,
+  scopeGate sebelum approval, preapproved, events, recorder
+  best-effort, tanpa notifikasi OS), token tidak pernah
+  di-log, tidak ada command Tauri baru, cargo test ≥ 248 +
+  0 warning, git hanya file T6. Skrip
+  `verify:tauri-t1`/`t2`/`t3`/`t4`/`t5` diperbarui: allowlist
+  git kini mencakup `scripts/verify-tauri-t6.mjs`.
+- `package.json`: skrip baru `verify:tauri-t6`.
+- `src-tauri/crates/core/src/tools/mod.rs`: builder
+  `ToolError::with_param` (dipakai pipeline untuk param
+  tambahan pada error berkode).
+
+**Batasan jujur:**
+- Body > 1 MB ditolak dengan **413 + JSON-RPC -32700**
+  (bukan koneksi diputus seperti `req.destroy()` di TS):
+  `tiny_http` tidak punya API destroy — `Drop` Request malah
+  mengirim 500 kosong. Body tetap TIDAK PERNAH di-parse dan
+  tool TIDAK PERNAH jalan (dibuktikan test dengan runner
+  penghitung); hanya bentuk penolakannya yang berbeda.
+- `send_json` ureq butuh fitur `json` yang tidak diaktifkan di
+  core — client memakai `.send(body_string)` seperti
+  `llm/http.rs` T4 (Content-Type di-set manual).
+- Quirk TS dipertahankan: host nuclei/sqlmap yang tidak
+  diizinkan di `validate_plan_payload` observable-nya
+  `plan.invalidTargetUrl` (bukan `plan.hostNotAllowed`),
+  karena `catch` di main.ts mengubahnya.
+- Notifikasi OS, file stores (scope/schedules/history),
+  command Tauri pipeline, dan dialog persetujuan UI TIDAK
+  dikerjakan di T6 — itu fase/app crate berikutnya.
+  `#[tauri::command]` baru tidak ada di T6 (command tetap 5
+  dari T3). Pipeline belum teruji end-to-end di aplikasi
+  (butuh run Tauri + UI).
+- `cargo check` app crate tetap tidak berjalan di sandbox
+  (gdk-sys) — logika T6 sepenuhnya di `bountyswarm-core`.
+
+Gates T6 (sandbox, 2026-12-06):
+- `cargo test -p bountyswarm-core` — **249 test Rust lulus, 0 gagal,
+  0 warning** (198 lama + 51 baru T6: approvals 6, client 4,
+  server 17 incl. 8 test server HTTP sungguhan di 127.0.0.1:0,
+  pipeline 16, scope 8).
+- `npm run verify:tauri-t6` — LULUS 59/59 pemeriksaan.
+- Regresi: `npm test` 345/345, `npm run verify:tauri-t1` 32/32,
+  `verify:tauri-t2` 46/46, `verify:tauri-t3` 37/37,
+  `verify:tauri-t4` 59/59, `verify:tauri-t5` 45/45,
+  `npm run build` (Electron) lulus.
+
+```bash
+cargo test -p bountyswarm-core   # dari src-tauri/; cargo harus di PATH
+npm run verify:tauri-t6          # MCP server + pipeline + paritas + git
+```
+
 ## Keamanan (tidak boleh dilonggarkan)
 
 - `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`
@@ -1308,4 +1443,4 @@ yang benar, bukan bug. Jalankan `gnome-keyring-daemon --start` dulu.
 28. **Fase 28:** Mode kontras tinggi ✅ — tri-state (Otomatis/Nyala/Mati, mengikuti OS — lihat Fase 30), WCAG AA ≥ 4.5:1 di varian terang+gelap, ikut file tema (lihat § Fase 28)
 29. **Fase 29:** Ukuran font ✅ — 4 preset (14/16/18/20), seluruh huruf ikut skala via rem, ikut settings + backup + file tema (lihat § Fase 29)
 30. **Fase 30:** Deteksi prefers-contrast OS ✅ — kontras tinggi tri-state (Otomatis/Nyala/Mati), mengikuti pengaturan kontras OS secara live, status efektif tampil di Pengaturan (lihat § Fase 30)
-31. **Migrasi Tauri — T1 scaffold ✅ + T2 KeyVault/audit/settings ✅ + T3 wiring IPC settings/KeyVault ✅ + T4 LLM providers + crew ✅ + T5 Executor + tool runners ✅** — `src-tauri/` + CLI 2.13.0 + `tauri_smoke`; crate `bountyswarm-core` (198 test Rust lulus) dengan KeyVault via keyring, audit 52 event, settings toleran, 5 command Rust + bridge frontend `src/tauri/bridge.ts` (Electron↔Tauri), provider LLM (ureq rustls, tanpa OpenSSL) + Planner/Analyst/Reporter + Executor approval-first + runner nmap/nuclei/sqlmap (smoke nmap sungguhan lulus di sandbox; nuclei/sqlmap live belum diuji); Electron tetap yang jalan; `cargo check` app crate belum berjalan di sandbox (system deps tidak bisa diinstal via apt) — lihat § Migrasi Tauri — T1/T2/T3/T4/T5. **T6 (server MCP sungguhan) belum dimulai.**
+31. **Migrasi Tauri — T1 scaffold ✅ + T2 KeyVault/audit/settings ✅ + T3 wiring IPC settings/KeyVault ✅ + T4 LLM providers + crew ✅ + T5 Executor + tool runners ✅ + T6 MCP server + pipeline ✅** — `src-tauri/` + CLI 2.13.0 + `tauri_smoke`; crate `bountyswarm-core` (249 test Rust lulus) dengan KeyVault via keyring, audit 52 event, settings toleran, 5 command Rust + bridge frontend `src/tauri/bridge.ts` (Electron↔Tauri), provider LLM (ureq rustls, tanpa OpenSSL) + Planner/Analyst/Reporter + Executor approval-first + runner nmap/nuclei/sqlmap (smoke nmap sungguhan lulus di sandbox; nuclei/sqlmap live belum diuji) + server MCP JSON-RPC 2.0 sungguhan di 127.0.0.1:0 (Bearer + approvalToken sekali pakai, diuji lewat HTTP sungguhan) + pipeline full-scan Executor→Analyst→Reporter (scopeGate sebelum approval, preapproved, recorder best-effort); Electron tetap yang jalan; `cargo check` app crate belum berjalan di sandbox (system deps tidak bisa diinstal via apt) — lihat § Migrasi Tauri — T1/T2/T3/T4/T5/T6. **T7 (stores + command pipeline + migrasi App.tsx) belum dimulai.**

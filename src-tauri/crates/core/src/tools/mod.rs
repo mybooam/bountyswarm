@@ -66,6 +66,12 @@ impl ToolError {
         ToolError::new(OUTPUT_TOO_LARGE_CODE)
     }
 
+    /// Tambah satu param ke error yang sudah dibuat (builder).
+    pub fn with_param(mut self, key: &str, value: impl Into<String>) -> Self {
+        self.params.push((key.to_string(), value.into()));
+        self
+    }
+
     pub fn param(&self, key: &str) -> Option<&str> {
         self.params.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
     }
