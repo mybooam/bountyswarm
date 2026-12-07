@@ -1395,6 +1395,14 @@ npm run verify:tauri-t6          # MCP server + pipeline + paritas + git
 - Audit log: setiap perintah Bos, rencana Planner, dan (nanti) persetujuan
   + pemanggilan tool dicatat dengan timestamp.
 - Tool ofensif hanya jalan setelah persetujuan eksplisit Bos (Fase 3).
+- Audit keamanan kode (Fase A1, 2026-12-07): laporan lengkap di
+  `docs/security-audit-2026-12-07.md` — 19 properti PASS, 4 WAIVED
+  beralasan, 0 FAIL. Script audit yang bisa dijalankan ulang:
+  `npm run security-audit` (`scripts/security-audit.mjs`); ia memeriksa
+  properti di atas dari kode setiap kali dijalankan. Temuan terbuka:
+  updater Tauri masih placeholder pubkey (fail-closed), keychain live
+  belum terbukti, `npm audit` belum bisa jalan di sandbox, tanpa code
+  signing, 1 kerentanan dependensi Rust (`lopdf`, lihat laporan).
 
 ## Migrasi Tauri — T7 (Stores + Command Pipeline + Migrasi App.tsx)
 
